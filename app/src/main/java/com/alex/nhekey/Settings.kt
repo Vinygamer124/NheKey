@@ -11,7 +11,7 @@ class Settings : AppCompatActivity() {
   override fun onCreate(s: Bundle?) {
     super.onCreate(s)
     val pad = (20 * resources.displayMetrics.density).toInt()
-    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); fitsSystemWindows = true }
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
     val prefs = getSharedPreferences("set", 0)
     fun button(t: String, run: () -> Unit) = col.addView(MaterialButton(this).apply { text = t; setOnClickListener { run() } })
     fun toggle(t: String, key: String) = col.addView(MaterialSwitch(this).apply {
@@ -22,10 +22,11 @@ class Settings : AppCompatActivity() {
     button("1. Bật bàn phím") { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
     button("2. Chọn NheKey") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
     toggle("Vuốt để nhập từ", "swipe")
+    toggle("Hiện hàng phím số", "numbers")
     toggle("Rung khi gõ", "vibrate")
     col.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
     button("Xoá dữ liệu đã học") { getSharedPreferences("habit", 0).edit().clear().apply() }
     label("Từ điển tiếng Việt và tiếng Anh được tạo từ Wikipedia tiếng Việt (vi.wikipedia.org) và English Wikipedia (en.wikipedia.org), dữ liệu 01/12/2026, giấy phép CC BY-SA 4.0.", 13f)
-    setContentView(ScrollView(this).apply { addView(col) })
+    setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(col) })
   }
 }

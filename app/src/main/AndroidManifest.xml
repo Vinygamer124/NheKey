@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.VIBRATE"/>
-  <application android:label="NheKey" android:icon="@android:drawable/ic_menu_edit" android:theme="@style/T" android:allowBackup="false">
+  <application android:label="NheKey" android:icon="@drawable/ic_app" android:theme="@style/T" android:allowBackup="false">
     <activity android:name=".Settings" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>

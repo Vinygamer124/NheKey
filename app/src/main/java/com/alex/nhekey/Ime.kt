@@ -2,9 +2,11 @@ package com.alex.nhekey
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.*
+import android.os.Build
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.view.*
+import android.widget.OverScroller
 import android.view.inputmethod.EditorInfo
 
 class Key(val id: String, val r: RectF)
@@ -15,7 +17,7 @@ class Ime : InputMethodService() {
   private val prefs by lazy { getSharedPreferences("set", 0) }
   private var lang = "vi"; private var page = "abc"; private var shift = 0
   private var raw = ""; private var prev = ""; private var last = ""; private var private = false
-  private var bar = listOf<String>(); private var clip: String? = null
+  private var autoSpace = false; private var bar = listOf<String>(); private var clip: String? = null
 
   override fun onCreate() { super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!! }
   override fun onCreateInputView(): View = Board(this).also { board = it }
@@ -30,7 +32,19 @@ class Ime : InputMethodService() {
     shift = if (currentInputConnection?.getCursorCapsMode(e.inputType) != 0) 1 else 0
     val cm = getSystemService(ClipboardManager::class.java)
     clip = if (private) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
+    tintNavigationBar()
+    if (::board.isInitialized) board.requestLayout()
     refresh()
+  }
+  private fun tintNavigationBar() {
+    val w = window.window ?: return
+    val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    w.navigationBarColor = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
+    if (Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
+    if (Build.VERSION.SDK_INT >= 30) {
+      val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+      w.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+    }
   }
   // Cursor moved by the user: drop the composing word.
   override fun onUpdateSelection(a: Int, b: Int, s: Int, e: Int, cs: Int, ce: Int) {
@@ -52,11 +66,13 @@ class Ime : InputMethodService() {
     val s = if (shift > 0 || shown().firstOrNull()?.isUpperCase() == true) w.replaceFirstChar { it.uppercase() } else w
     currentInputConnection.commitText("$s ", 1)
     if (!private) dict.learn(lang, prev, s)
-    prev = s; last = ""; raw = ""; shift = 0; refresh()
+    prev = s; last = ""; raw = ""; shift = 0; autoSpace = true; refresh()
   }
 
   private fun press(id: String) {
     val ic = currentInputConnection ?: return
+    if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
+    autoSpace = false
     when (id) {
       "shift" -> shift = (shift + 1) % 3
       "123", "#+=", "abc", "emoji" -> { commit(); page = id }
@@ -79,84 +95,113 @@ class Ime : InputMethodService() {
 
   inner class Board(c: Context) : View(c) {
     private val d = resources.displayMetrics.density
-    private val font = Typeface.createFromAsset(assets, "sf.ttf")
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textAlign = Paint.Align.CENTER }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.createFromAsset(c.assets, "sf.ttf"); textAlign = Paint.Align.CENTER }
+    private val ep = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private var keys = listOf<Key>()
     private val path = ArrayList<Pair<Float, Float>>()
     private var down: Key? = null; private var swiping = false
+    private var tab = 1; private var scroll = 0f; private var startY = 0f; private var lastY = 0f
+    private var inGrid = false; private var scrolled = false
+    private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val numbers get() = if (prefs.getBoolean("numbers", true)) 46 else 0
     private val repeat = object : Runnable { override fun run() { press("del"); postDelayed(this, 60) } }
+    private val longComma = Runnable { down = null; press("emoji"); invalidate() }
+    private val recent get() = prefs.getString("recent", "")!!.split(' ').filter { it.isNotEmpty() }
+    private val gridTop get() = 44 * d
+    private val gridBottom get() = (214 + numbers) * d
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (324 * d).toInt())
+    private var inset = 0
+    // Android 15+ draws the keyboard behind the navigation bar.
+    override fun onApplyWindowInsets(i: WindowInsets): WindowInsets {
+      if (Build.VERSION.SDK_INT >= 35) { inset = i.getInsets(WindowInsets.Type.navigationBars()).bottom; requestLayout() }
+      return super.onApplyWindowInsets(i)
+    }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((266 + numbers) * d).toInt() + inset)
+
+    private fun maxScroll() = maxOf(0f, (Emoji.list(tab, recent).size + 7) / 8 * 46 * d - (gridBottom - gridTop))
+    override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
     private fun layout() {
-      val w = width / d; val out = ArrayList<Key>()
+      val w = width / d; val out = ArrayList<Key>(); val n = numbers
       fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 43f) =
         out.add(Key(id, RectF(x * d, y * d, (x + kw) * d, (y + kh) * d)))
-      fun row(ids: List<String>, y: Float, kw: Float, x0: Float = (w - ids.size * (kw + 6) + 6) / 2) =
-        ids.forEachIndexed { i, s -> add(s, x0 + i * (kw + 6), y, kw) }
-      fun chars(s: String) = s.map { it.toString() }
-      val u = (w - 12 - 54) / 10
-      when (page) {
-        "pad" -> "1 2 3 4 5 6 7 8 9 +*# 0 del".split(" ").forEachIndexed { i, s ->
-          add(if (s == "+*#") "+" else s, 4 + i % 3 * (w - 2) / 3, 52f + i / 3 * 54, (w - 2) / 3 - 6, 48f) }
-        "emoji" -> {
-          "😂 👌 😭 😏 ✌️ 🙈 😑 ❤️ ☺️ 😩 😁 😉 😎 😴 😍 😊 💕 😳 😌 🎶 😄 😒 😘 😔 👍 💁 👀 😜".split(" ")
-            .forEachIndexed { i, s -> add(s, 4 + i % 7 * (w - 8) / 7, 56f + i / 7 * 48, (w - 8) / 7) }
-          add("abc", 6f, 254f, 60f); add("del", w - 56, 254f, 50f) }
-        else -> {
-          val rows = when (page) { "123" -> listOf("1234567890", "-/:;()₫&@\"")
-            "#+=" -> listOf("[]{}#%^*+=", "_\\|~<>$¥€•")
-            else -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm") }
-          row(chars(rows[0]), 52f, u); row(chars(rows[1]), 106f, u)
-          if (page == "abc") row(chars(rows[2]), 160f, u) else row(chars(".,?!'"), 160f, u * 1.35f)
-          add(if (page == "abc") "shift" else if (page == "123") "#+=" else "123", 6f, 160f, u * 1.3f)
-          add("del", w - 6 - u * 1.3f, 160f, u * 1.3f)
-          val s = (w - 30) / 4
-          add(if (page == "abc") "123" else "abc", 6f, 214f, s / 2); add("emoji", 12 + s / 2, 214f, s / 2)
-          add("space", 18 + s, 214f, s * 2); add("enter", 24 + s * 3, 214f, s)
-        }
+      fun row(s: String, y: Float, kw: Float, kh: Float = 43f) {
+        val x0 = (w - s.length * (kw + 6) + 6) / 2
+        s.forEachIndexed { i, ch -> add(ch.toString(), x0 + i * (kw + 6), y, kw, kh) }
       }
-      if (page != "pad") { add("globe", 16f, 268f, 40f); add("mic", w - 56, 268f, 40f) }
+      val u = (w - 66) / 10
+      fun bottom(first: String) {
+        val s = (w - 42) / 10; var x = 6f
+        listOf(first to 1.4f, "," to 1f, "globe" to 1f, "space" to 4.2f, "." to 1f, "enter" to 1.4f)
+          .forEach { (id, m) -> add(id, x, 214f + n, s * m); x += s * m + 6 }
+      }
+      when (page) {
+        "pad" -> "1 2 3 4 5 6 7 8 9 + 0 del".split(" ").forEachIndexed { i, s ->
+          add(s, 4 + i % 3 * (w - 2) / 3, 52f + i / 3 * (52 + n / 4f), (w - 2) / 3 - 6, 46f) }
+        "emoji" -> {
+          add("abc", 6f, 218f + n, 52f); add("del", w - 58, 218f + n, 52f)
+          Emoji.tabs.forEachIndexed { i, t -> add("tab$i:$t", 62 + i * (w - 124) / 10, 222f + n, (w - 124) / 10, 34f) } }
+        "abc" -> {
+          if (n > 0) row("1234567890", 50f, u, 40f)
+          row("qwertyuiop", 52f + n, u); row("asdfghjkl", 106f + n, u); row("zxcvbnm", 160f + n, u)
+          add("shift", 6f, 160f + n, u * 1.3f); add("del", w - 6 - u * 1.3f, 160f + n, u * 1.3f); bottom("123") }
+        else -> {
+          val step = 54 + n / 3f; val num = page == "123"
+          row(if (num) "1234567890" else "[]{}#%^*+=", 52f, u); row(if (num) "-/:;()₫&@\"" else "_\\|~<>$¥€•", 52 + step, u)
+          row(".,?!'", 52 + step * 2, u * 1.35f)
+          add(if (num) "#+=" else "123", 6f, 52 + step * 2, u * 1.3f); add("del", w - 6 - u * 1.3f, 52 + step * 2, u * 1.3f)
+          bottom("abc") }
+      }
       keys = out
     }
 
     override fun onDraw(c: Canvas) {
       layout()
-      val bg = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
       val face = Color.parseColor(if (dark) "#525255" else "#FFFFFF")
       val ink = if (dark) Color.WHITE else Color.BLACK
-      p.color = bg; c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
-      fun text(s: String, x: Float, y: Float, size: Float, color: Int = ink) {
-        p.color = color; p.textSize = size * d; c.drawText(s, x, y - (p.ascent() + p.descent()) / 2, p) }
-      val paste = clip
-      if (paste != null && raw.isEmpty()) {
-        text("Dán", width / 2f, 15 * d, 16f)
-        text(paste.replace('\n', ' ').take(36), width / 2f, 34 * d, 12f, Color.GRAY)
-      } else bar.forEachIndexed { i, s ->
-        text(s, width * (i * 2 + 1) / 6f, 25 * d, 17f)
-        if (i > 0) c.drawRect(width * i / 3f, 12 * d, width * i / 3f + d, 38 * d, p.apply { color = 0x33888888 }) }
+      p.color = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
+      c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
+      fun text(t: String, x: Float, y: Float, size: Float, color: Int = ink) {
+        p.color = color; p.textSize = size * d; c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p) }
+      if (page == "emoji") {
+        val list = Emoji.list(tab, recent); val cw = width / 8f; val ch = 46 * d
+        ep.textSize = 29 * d
+        c.save(); c.clipRect(0f, gridTop, width.toFloat(), gridBottom)
+        list.forEachIndexed { i, e ->
+          val y = gridTop + i / 8 * ch - scroll
+          if (y > gridTop - ch && y < gridBottom) c.drawText(e, i % 8 * cw + cw / 2, y + 34 * d, ep) }
+        c.restore()
+        text(if (list.isEmpty()) "Chưa có emoji gần đây" else "Emoji", width / 2f, 24 * d, 14f, Color.GRAY)
+      } else {
+        val paste = clip; val barWidth = width - 48 * d
+        if (paste != null && raw.isEmpty()) {
+          text("Dán", barWidth / 2, 15 * d, 15f)
+          text(paste.replace('\n', ' ').take(32), barWidth / 2, 34 * d, 12f, Color.GRAY)
+        } else bar.forEachIndexed { i, t ->
+          text(t, barWidth * (i * 2 + 1) / 6, 25 * d, 17f)
+          if (i > 0) c.drawRect(barWidth * i / 3, 12 * d, barWidth * i / 3 + d, 38 * d, p.apply { color = 0x33888888 }) }
+        icon(c, "mic", width - 26 * d, 25 * d, ink)
+      }
       for (k in keys) {
         val r = k.r; val x = r.centerX(); val y = r.centerY()
-        val flat = k.id == "globe" || k.id == "mic" || page == "emoji" || (page == "pad" && k.id in listOf("+", "del"))
-        if (!flat) { p.color = if (k == down) Color.GRAY else face; c.drawRoundRect(r, 9 * d, 9 * d, p) }
+        if (k.id.startsWith("tab")) {
+          val active = k.id.substring(3).substringBefore(':').toInt() == tab
+          c.save(); c.scale(.75f, .75f, x, y); icon(c, k.id.substringAfter(':'), x, y, if (active) 0xFF4C8DFF.toInt() else Color.GRAY); c.restore()
+          continue
+        }
+        p.color = if (k == down) Color.GRAY else face; c.drawRoundRect(r, 9 * d, 9 * d, p)
         when (k.id) {
-          "globe", "mic" -> {
-            p.style = Paint.Style.STROKE; p.strokeWidth = 1.8f * d; p.color = Color.GRAY
-            if (k.id == "globe") { c.drawCircle(x, y, 13 * d, p); c.drawOval(x - 6 * d, y - 13 * d, x + 6 * d, y + 13 * d, p); c.drawLine(x - 13 * d, y, x + 13 * d, y, p) }
-            else { c.drawRoundRect(x - 5 * d, y - 14 * d, x + 5 * d, y + 3 * d, 5 * d, 5 * d, p); c.drawArc(x - 9 * d, y - 9 * d, x + 9 * d, y + 8 * d, 0f, 180f, false, p); c.drawLine(x, y + 8 * d, x, y + 13 * d, p) }
-            p.style = Paint.Style.FILL }
-          "shift" -> text(if (shift == 2) "⇪" else if (shift == 1) "⬆" else "⇧", x, y, 22f)
-          "del" -> text("⌫", x, y, 22f)
-          "enter" -> text("↵", x, y, 24f)
-          "space" -> text(lang.uppercase(), r.right - 18 * d, r.bottom - 10 * d, 11f, Color.GRAY)
-          "emoji" -> text("☺", x, y, 26f)
-          "abc" -> text("ABC", x, y, 16f)
-          "123", "#+=" -> text(k.id, x, y, 16f)
-          else -> text(if (page == "abc" && shift > 0) k.id.uppercase() else k.id, x, y, if (page == "emoji") 30f else 23f)
+          "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
+          "space" -> text(if (lang == "vi") "Tiếng Việt" else "English", x, y, 14f, Color.GRAY)
+          "," -> { c.save(); c.scale(.6f, .6f, x, r.top + 12 * d); icon(c, "emoji", x, r.top + 12 * d, ink); c.restore(); text(",", x, y + 6 * d, 22f) }
+          "abc" -> text("ABC", x, y, 15f)
+          "123" -> text("?123", x, y, 15f)
+          "#+=" -> text("#+=", x, y, 15f)
+          else -> text(if (page == "abc" && shift > 0) k.id.uppercase() else k.id, x, y, 22f)
         }
       }
-      down?.takeIf { !swiping && it.id.length == 1 && page == "abc" }?.let {
+      down?.takeIf { !swiping && page == "abc" && it.id.length == 1 && it.id[0].isLetter() }?.let {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(it.r.left - 8 * d, it.r.top - 50 * d, it.r.right + 8 * d, it.r.top, 12 * d, 12 * d, p); p.clearShadowLayer()
         text(if (shift > 0) it.id.uppercase() else it.id, it.r.centerX(), it.r.top - 25 * d, 34f) }
@@ -164,44 +209,99 @@ class Ime : InputMethodService() {
         path.zipWithNext { a, b -> c.drawLine(a.first, a.second, b.first, b.second, p) } }
     }
 
-    private fun hit(x: Float, y: Float) = keys.firstOrNull { x >= it.r.left - 3 * d && x <= it.r.right + 3 * d && y >= it.r.top - 5 * d && y <= it.r.bottom + 5 * d }
+    /** Line icons drawn on a 24x24 grid. */
+    private fun icon(c: Canvas, id: String, x: Float, y: Float, color: Int) {
+      val q = Path()
+      fun line(vararg v: Float) { q.moveTo(v[0], v[1]); for (i in 2 until v.size step 2) q.lineTo(v[i], v[i + 1]) }
+      p.color = color; p.style = Paint.Style.STROKE; p.strokeWidth = 1.7f
+      p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+      c.save(); c.translate(x - 12 * d, y - 12 * d); c.scale(d, d)
+      when (id) {
+        "shift" -> {
+          line(12f, 3f, 21f, 12f, 16.5f, 12f, 16.5f, 18f, 7.5f, 18f, 7.5f, 12f, 3f, 12f); q.close()
+          if (shift > 0) p.style = Paint.Style.FILL_AND_STROKE
+          if (shift == 2) c.drawLine(7.5f, 22f, 16.5f, 22f, p) }
+        "del" -> { line(8f, 5f, 22f, 5f, 22f, 19f, 8f, 19f, 1f, 12f); q.close(); line(11f, 9f, 17f, 15f); line(17f, 9f, 11f, 15f) }
+        "enter" -> { line(20f, 6f, 20f, 13f, 5f, 13f); line(10f, 8f, 5f, 13f, 10f, 18f) }
+        "emoji" -> {
+          q.addCircle(12f, 12f, 10f, Path.Direction.CW); q.addCircle(8.5f, 9.5f, .5f, Path.Direction.CW)
+          q.addCircle(15.5f, 9.5f, .5f, Path.Direction.CW); q.addArc(7f, 7f, 17f, 17f, 30f, 120f) }
+        "globe" -> { q.addCircle(12f, 12f, 10f, Path.Direction.CW); q.addOval(7.5f, 2f, 16.5f, 22f, Path.Direction.CW); line(2f, 12f, 22f, 12f) }
+        "mic" -> { q.addRoundRect(8.5f, 2f, 15.5f, 14f, 3.5f, 3.5f, Path.Direction.CW); q.addArc(5f, 4f, 19f, 18f, 0f, 180f); line(12f, 18f, 12f, 22f) }
+        "clock" -> { q.addCircle(12f, 12f, 10f, Path.Direction.CW); line(12f, 6f, 12f, 12f, 16f, 14f) }
+        "person" -> { q.addCircle(12f, 7f, 4f, Path.Direction.CW); q.addArc(4f, 13f, 20f, 29f, 180f, 180f) }
+        "paw" -> { q.addOval(7f, 12f, 17f, 21f, Path.Direction.CW); for ((a, b) in listOf(5f to 10f, 9f to 5f, 15f to 5f, 19f to 10f)) q.addCircle(a, b, 2f, Path.Direction.CW) }
+        "food" -> { line(5f, 8f, 17f, 8f, 16f, 20f, 6f, 20f); q.close(); q.addArc(14f, 10f, 21f, 16f, 270f, 180f); line(9f, 2f, 9f, 5f); line(13f, 2f, 13f, 5f) }
+        "ball" -> { q.addCircle(12f, 12f, 10f, Path.Direction.CW); line(2f, 12f, 22f, 12f); line(12f, 2f, 12f, 22f) }
+        "car" -> { line(3f, 17f, 3f, 12f, 6f, 6f, 18f, 6f, 21f, 12f, 21f, 17f); q.close(); line(3f, 12f, 21f, 12f); line(6f, 17f, 6f, 20f); line(18f, 17f, 18f, 20f) }
+        "bulb" -> { q.addCircle(12f, 9f, 7f, Path.Direction.CW); line(9f, 19f, 15f, 19f); line(10f, 22f, 14f, 22f) }
+        "heart" -> { q.moveTo(12f, 21f); q.cubicTo(-6f, 9f, 6f, -2f, 12f, 7f); q.cubicTo(18f, -2f, 30f, 9f, 12f, 21f) }
+        "flag" -> { line(5f, 22f, 5f, 3f, 19f, 3f, 15f, 8f, 19f, 13f, 5f, 13f) }
+      }
+      c.drawPath(q, p); c.restore(); p.style = Paint.Style.FILL
+    }
+
+    private fun hit(x: Float, y: Float) = keys.firstOrNull { x >= it.r.left - 3 * d && x <= it.r.right + 3 * d && y >= it.r.top - 4 * d && y <= it.r.bottom + 4 * d }
+
+    private fun typeEmoji(x: Float, y: Float) {
+      val e = Emoji.list(tab, recent).getOrNull(((y - gridTop + scroll) / (46 * d)).toInt() * 8 + (x * 8 / width).toInt().coerceIn(0, 7)) ?: return
+      commit(); currentInputConnection?.commitText(e, 1); prev = ""
+      prefs.edit().putString("recent", (listOf(e) + recent).distinct().take(32).joinToString(" ")).apply()
+    }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
       val i = e.actionIndex; val x = e.getX(i); val y = e.getY(i)
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-          down?.let { removeCallbacks(repeat); if (it.id != "del") press(it.id) } // fast two-thumb typing
-          swiping = false; path.clear(); path.add(x to y)
-          if (y < 50 * d) {
-            down = null
+          removeCallbacks(longComma); removeCallbacks(repeat)
+          down?.let { if (it.id != "del") press(it.id) } // fast two-thumb typing
+          down = null; swiping = false; inGrid = false; path.clear(); path.add(x to y)
+          if (page == "emoji" && y > gridTop && y < gridBottom) {
+            scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
+            velocity = VelocityTracker.obtain().apply { addMovement(e) }
+          } else if (page != "emoji" && y < 48 * d) {
             val paste = clip
-            if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null; refresh() }
-            else bar.getOrNull((x * 3 / width).toInt())?.let(::pick)
+            if (x > width - 48 * d) press("mic")
+            else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null; refresh() }
+            else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
           } else {
             down = hit(x, y)
             if (down != null && prefs.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (down?.id == "del") { press("del"); postDelayed(repeat, 400) }
+            if (down?.id == ",") postDelayed(longComma, 350)
           }
         }
         MotionEvent.ACTION_MOVE -> {
           val k = down
-          if (e.pointerCount == 1 && k != null && page == "abc" && !private && k.id.length == 1 && prefs.getBoolean("swipe", true)) {
+          if (inGrid) {
+            velocity?.addMovement(e)
+            if (kotlin.math.abs(e.y - startY) > 8 * d) scrolled = true
+            if (scrolled) scroll = (scroll + lastY - e.y).coerceIn(0f, maxScroll())
+            lastY = e.y
+          } else if (e.pointerCount == 1 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && prefs.getBoolean("swipe", true)) {
             path.add(e.x to e.y)
             if (!k.r.contains(e.x, e.y) && kotlin.math.hypot(e.x - path[0].first, e.y - path[0].second) > 40 * d) swiping = true
           }
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-          // Only the latest finger owns `down`.
-          removeCallbacks(repeat)
+          removeCallbacks(repeat); removeCallbacks(longComma)
           val k = down; down = null
-          if (swiping) {
+          if (inGrid) {
+            inGrid = false
+            if (!scrolled) typeEmoji(x, y) else velocity?.let {
+              it.computeCurrentVelocity(1000)
+              scroller.fling(0, scroll.toInt(), 0, -it.yVelocity.toInt(), 0, 0, 0, maxScroll().toInt()) }
+            velocity?.recycle(); velocity = null
+          } else if (swiping) {
             swiping = false; commit()
-            val at = keys.filter { it.id.length == 1 }.associate { it.id[0] to (it.r.centerX() to it.r.centerY()) }
+            val at = keys.filter { it.id.length == 1 && it.id[0].isLetter() }.associate { it.id[0] to (it.r.centerX() to it.r.centerY()) }
             val found = dict.swipe(lang, prev, path, at, width / 10f)
             if (found.isNotEmpty()) { pick(found[0]); bar = found; prev = found[0] }
+          } else if (k != null && k.id.startsWith("tab")) {
+            tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && k.id != "del") press(k.id)
         }
-        MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); down = null; swiping = false }
+        MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); removeCallbacks(longComma); down = null; swiping = false; inGrid = false }
       }
       invalidate(); return true
     }

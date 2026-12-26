@@ -13,8 +13,8 @@ A lightweight Android keyboard written in Kotlin, with an iOS-inspired look.
 
 ## Build and release
 Push to `main` or push a `v*` tag. GitHub Actions builds the APK and attaches it to a Release.
-The APK is signed with a per-run debug key, so uninstall the old version before updating.
-For in-place updates, configure your own keystore.
+Releases are signed with a fixed key. Add the repository secrets `KEYSTORE_BASE64` (PKCS12 file, alias `nhekey`)
+and `KEYSTORE_PASSWORD` before building. Never commit the keystore.
 
 ## Install
 Install the APK, open NheKey, enable the keyboard, then select it.
