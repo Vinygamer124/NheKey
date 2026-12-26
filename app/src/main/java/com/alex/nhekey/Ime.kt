@@ -17,13 +17,13 @@ class Ime : InputMethodService() {
   private val prefs by lazy { getSharedPreferences("set", 0) }
   private var lang = "vi"; private var page = "abc"; private var shift = 0
   private var raw = ""; private var prev = ""; private var last = ""; private var private = false
-  private var autoSpace = false; private var bar = listOf<String>(); private var clip: String? = null
+  private var autoSpace = false; private var swiped: String? = null; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
 
   override fun onCreate() { super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!! }
   override fun onCreateInputView(): View = Board(this).also { board = it }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
-    raw = ""; prev = ""; last = ""
+    raw = ""; prev = ""; last = ""; swiped = null
     val cls = e.inputType and InputType.TYPE_MASK_CLASS
     val v = e.inputType and InputType.TYPE_MASK_VARIATION
     private = (cls == InputType.TYPE_CLASS_TEXT && v in listOf(128, 144, 224)) ||
@@ -60,9 +60,32 @@ class Ime : InputMethodService() {
     if (raw.isEmpty()) return
     val w = shown(); currentInputConnection.finishComposingText()
     if (!private) dict.learn(lang, prev, w)
-    last = w; prev = w; raw = ""
+    last = w; lastRaw = raw; prev = w; raw = ""
+  }
+  /** True while the swiped word is still right before the cursor. */
+  private fun atSwiped() = swiped?.let { currentInputConnection.getTextBeforeCursor(it.length, 0)?.toString() == it } == true
+  private fun putSwiped(word: String) {
+    val ic = currentInputConnection
+    val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+    val w = if (shift > 0) word.replaceFirstChar { it.uppercase() } else word
+    val t = if (before.isEmpty() || before[0].isWhitespace() || before[0] in "([{\"") w else " $w"
+    ic.commitText(t, 1); swiped = t
+    if (!private) dict.learn(lang, prev, w)
+    if (shift == 1) shift = 0
+  }
+  private fun dropSwiped() {
+    val t = swiped ?: return
+    currentInputConnection.deleteSurroundingText(t.length, 0)
+    if (!private) dict.learn(lang, prev, t.trim(), -1)
+    swiped = null
   }
   private fun pick(w: String) {
+    if (atSwiped()) { // replace the swiped word instead of adding another
+      val old = swiped!!; val cap = old.trim().first().isUpperCase(); dropSwiped()
+      if (cap && shift == 0) shift = 1
+      putSwiped(w); return
+    }
+    swiped = null
     val s = if (shift > 0 || shown().firstOrNull()?.isUpperCase() == true) w.replaceFirstChar { it.uppercase() } else w
     currentInputConnection.commitText("$s ", 1)
     if (!private) dict.learn(lang, prev, s)
@@ -73,6 +96,10 @@ class Ime : InputMethodService() {
     val ic = currentInputConnection ?: return
     if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
     autoSpace = false
+    if (id == "del" && atSwiped()) { dropSwiped(); refresh(); return }
+    val letter = page == "abc" && id.length == 1 && id[0].isLetter()
+    if (letter && atSwiped()) { prev = swiped!!.trim(); ic.commitText(" ", 1) }
+    if (letter || id.length == 1 || id == "space" || id == "enter" || id == "del") swiped = null
     when (id) {
       "shift" -> shift = (shift + 1) % 3
       "123", "#+=", "abc", "emoji" -> { commit(); page = id }
@@ -80,9 +107,13 @@ class Ime : InputMethodService() {
       "mic" -> getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList
         .firstOrNull { "voice" in it.id.lowercase() }?.let { switchInputMethod(it.id) }
       "del" -> if (raw.isNotEmpty()) { raw = raw.dropLast(1); ic.setComposingText(shown(), 1) } else {
-        // Deleting a just-committed word takes back what was learned from it.
-        if (last.isNotEmpty() && !private) { dict.learn(lang, "", last, -1); last = "" }
-        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
+        // Deleting the space after a typed word reopens it for editing.
+        val word = last
+        if (word.isNotEmpty() && ic.getTextBeforeCursor(word.length + 1, 0)?.toString() == "$word ") {
+          if (!private) dict.learn(lang, "", word, -1)
+          ic.deleteSurroundingText(word.length + 1, 0); raw = lastRaw; ic.setComposingText(shown(), 1)
+        } else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        last = "" }
       "space" -> { commit(); ic.commitText(" ", 1) }
       "enter" -> { commit(); if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }
       else -> if (page == "abc" && id.length == 1 && id[0].isLetter()) {
@@ -104,12 +135,15 @@ class Ime : InputMethodService() {
     private var inGrid = false; private var scrolled = false
     private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val h get() = prefs.getInt("height", 80) / 100f
+    private val fs get() = prefs.getInt("font", 100) / 100f
+    private val lift get() = prefs.getInt("lift", 0) * d
     private val numbers get() = if (prefs.getBoolean("numbers", true)) 46 else 0
     private val repeat = object : Runnable { override fun run() { press("del"); postDelayed(this, 60) } }
     private val longComma = Runnable { down = null; press("emoji"); invalidate() }
     private val recent get() = prefs.getString("recent", "")!!.split(' ').filter { it.isNotEmpty() }
-    private val gridTop get() = 44 * d
-    private val gridBottom get() = (214 + numbers) * d
+    private val gridTop get() = 44 * d * h
+    private val gridBottom get() = (214 + numbers) * d * h
 
     private var inset = 0
     // Android 15+ draws the keyboard behind the navigation bar.
@@ -117,15 +151,15 @@ class Ime : InputMethodService() {
       if (Build.VERSION.SDK_INT >= 35) { inset = i.getInsets(WindowInsets.Type.navigationBars()).bottom; requestLayout() }
       return super.onApplyWindowInsets(i)
     }
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((266 + numbers) * d).toInt() + inset)
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((266 + numbers) * d * h + lift).toInt() + inset)
 
-    private fun maxScroll() = maxOf(0f, (Emoji.list(tab, recent).size + 7) / 8 * 46 * d - (gridBottom - gridTop))
+    private fun maxScroll() = maxOf(0f, (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h - (gridBottom - gridTop))
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
     private fun layout() {
       val w = width / d; val out = ArrayList<Key>(); val n = numbers
       fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 43f) =
-        out.add(Key(id, RectF(x * d, y * d, (x + kw) * d, (y + kh) * d)))
+        out.add(Key(id, RectF(x * d, y * d * h, (x + kw) * d, (y + kh) * d * h)))
       fun row(s: String, y: Float, kw: Float, kh: Float = 43f) {
         val x0 = (w - s.length * (kw + 6) + 6) / 2
         s.forEachIndexed { i, ch -> add(ch.toString(), x0 + i * (kw + 6), y, kw, kh) }
@@ -163,25 +197,25 @@ class Ime : InputMethodService() {
       p.color = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
       c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
       fun text(t: String, x: Float, y: Float, size: Float, color: Int = ink) {
-        p.color = color; p.textSize = size * d; c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p) }
+        p.color = color; p.textSize = size * d * fs; c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p) }
       if (page == "emoji") {
-        val list = Emoji.list(tab, recent); val cw = width / 8f; val ch = 46 * d
-        ep.textSize = 29 * d
+        val list = Emoji.list(tab, recent); val cw = width / 8f; val ch = 46 * d * h
+        ep.textSize = 29 * d * minOf(1f, h * 1.1f)
         c.save(); c.clipRect(0f, gridTop, width.toFloat(), gridBottom)
         list.forEachIndexed { i, e ->
           val y = gridTop + i / 8 * ch - scroll
-          if (y > gridTop - ch && y < gridBottom) c.drawText(e, i % 8 * cw + cw / 2, y + 34 * d, ep) }
+          if (y > gridTop - ch && y < gridBottom) c.drawText(e, i % 8 * cw + cw / 2, y + 34 * d * h, ep) }
         c.restore()
-        text(if (list.isEmpty()) "Chưa có emoji gần đây" else "Emoji", width / 2f, 24 * d, 14f, Color.GRAY)
+        text(if (list.isEmpty()) "Chưa có emoji gần đây" else "Emoji", width / 2f, 24 * d * h, 14f, Color.GRAY)
       } else {
         val paste = clip; val barWidth = width - 48 * d
         if (paste != null && raw.isEmpty()) {
-          text("Dán", barWidth / 2, 15 * d, 15f)
-          text(paste.replace('\n', ' ').take(32), barWidth / 2, 34 * d, 12f, Color.GRAY)
+          text("Dán", barWidth / 2, 15 * d * h, 15f)
+          text(paste.replace('\n', ' ').take(32), barWidth / 2, 34 * d * h, 12f, Color.GRAY)
         } else bar.forEachIndexed { i, t ->
-          text(t, barWidth * (i * 2 + 1) / 6, 25 * d, 17f)
-          if (i > 0) c.drawRect(barWidth * i / 3, 12 * d, barWidth * i / 3 + d, 38 * d, p.apply { color = 0x33888888 }) }
-        icon(c, "mic", width - 26 * d, 25 * d, ink)
+          text(t, barWidth * (i * 2 + 1) / 6, 25 * d * h, 17f)
+          if (i > 0) c.drawRect(barWidth * i / 3, 12 * d * h, barWidth * i / 3 + d, 38 * d * h, p.apply { color = 0x33888888 }) }
+        icon(c, "mic", width - 26 * d, 25 * d * h, ink)
       }
       for (k in keys) {
         val r = k.r; val x = r.centerX(); val y = r.centerY()
@@ -244,7 +278,7 @@ class Ime : InputMethodService() {
     private fun hit(x: Float, y: Float) = keys.firstOrNull { x >= it.r.left - 3 * d && x <= it.r.right + 3 * d && y >= it.r.top - 4 * d && y <= it.r.bottom + 4 * d }
 
     private fun typeEmoji(x: Float, y: Float) {
-      val e = Emoji.list(tab, recent).getOrNull(((y - gridTop + scroll) / (46 * d)).toInt() * 8 + (x * 8 / width).toInt().coerceIn(0, 7)) ?: return
+      val e = Emoji.list(tab, recent).getOrNull(((y - gridTop + scroll) / (46 * d * h)).toInt() * 8 + (x * 8 / width).toInt().coerceIn(0, 7)) ?: return
       commit(); currentInputConnection?.commitText(e, 1); prev = ""
       prefs.edit().putString("recent", (listOf(e) + recent).distinct().take(32).joinToString(" ")).apply()
     }
@@ -259,7 +293,7 @@ class Ime : InputMethodService() {
           if (page == "emoji" && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
-          } else if (page != "emoji" && y < 48 * d) {
+          } else if (page != "emoji" && y < 48 * d * h) {
             val paste = clip
             if (x > width - 48 * d) press("mic")
             else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null; refresh() }
@@ -296,7 +330,7 @@ class Ime : InputMethodService() {
             swiping = false; commit()
             val at = keys.filter { it.id.length == 1 && it.id[0].isLetter() }.associate { it.id[0] to (it.r.centerX() to it.r.centerY()) }
             val found = dict.swipe(lang, prev, path, at, width / 10f)
-            if (found.isNotEmpty()) { pick(found[0]); bar = found; prev = found[0] }
+            if (found.isNotEmpty()) { if (atSwiped()) prev = swiped!!.trim(); swiped = null; putSwiped(found[0]); bar = found }
           } else if (k != null && k.id.startsWith("tab")) {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && k.id != "del") press(k.id)

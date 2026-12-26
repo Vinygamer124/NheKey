@@ -7,6 +7,7 @@ class Word(val freq: Int, val next: List<String>, val bare: String)
 
 /** Wikipedia unigram/bigram data plus silent on-device learning. */
 class Dict(private val ctx: Context) {
+  private val COMMON = "tôi bạn anh em mình không được là có và của cho này đó đi làm gì thì mà rồi cũng như với ở ra vào lại đã đang sẽ rất nhé nha ạ ơi".split(" ").toSet()
   private val prefs = ctx.getSharedPreferences("habit", 0)
   private val cache = HashMap<String, Map<String, Word>>()
   fun words(lang: String) = cache.getOrPut(lang) {
@@ -58,7 +59,8 @@ class Dict(private val ctx: Context) {
       .map { e ->
         val b = resample(e.value.bare.mapNotNull { key[it] })
         var err = 0f; for (i in a.indices) err += dist(a[i], b[i])
-        e.key to (err / a.size / unit * 8 - ln(1.0 + e.value.freq) * .35 - (if (e.key in next) 1.5 else 0.0))
+        e.key to (err / a.size / unit * 8 - ln(1.0 + e.value.freq) * .35 - (if (e.key in next) 1.5 else 0.0) -
+          (if (e.key in COMMON) 5.0 else 0.0) - ln(1.0 + count(l, e.key)))
       }.sortedBy { it.second }.take(3).map { it.first }.toList()
   }
   private fun dist(a: Pair<Float, Float>, b: Pair<Float, Float>) = kotlin.math.hypot(a.first - b.first, a.second - b.second)
