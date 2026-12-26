@@ -1,0 +1,31 @@
+package com.alex.nhekey
+import android.content.Intent
+import android.os.Bundle
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+
+class Settings : AppCompatActivity() {
+  override fun onCreate(s: Bundle?) {
+    super.onCreate(s)
+    val pad = (20 * resources.displayMetrics.density).toInt()
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); fitsSystemWindows = true }
+    val prefs = getSharedPreferences("set", 0)
+    fun button(t: String, run: () -> Unit) = col.addView(MaterialButton(this).apply { text = t; setOnClickListener { run() } })
+    fun toggle(t: String, key: String) = col.addView(MaterialSwitch(this).apply {
+      text = t; isChecked = prefs.getBoolean(key, true)
+      setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() } })
+    fun label(t: String, size: Float) = col.addView(TextView(this).apply { text = t; textSize = size; setPadding(0, pad / 2, 0, pad / 2) })
+    label("NheKey", 28f)
+    button("1. Bật bàn phím") { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+    button("2. Chọn NheKey") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+    toggle("Vuốt để nhập từ", "swipe")
+    toggle("Rung khi gõ", "vibrate")
+    col.addView(EditText(this).apply { hint = "Gõ thử ở đây" })
+    button("Xoá dữ liệu đã học") { getSharedPreferences("habit", 0).edit().clear().apply() }
+    label("Từ điển tiếng Việt và tiếng Anh được tạo từ Wikipedia tiếng Việt (vi.wikipedia.org) và English Wikipedia (en.wikipedia.org), dữ liệu 01/12/2026, giấy phép CC BY-SA 4.0.", 13f)
+    setContentView(ScrollView(this).apply { addView(col) })
+  }
+}
