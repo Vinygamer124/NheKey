@@ -11,27 +11,36 @@ object Telex {
     .filter { it !in TONES }, Normalizer.Form.NFC)
   fun valid(w: String) = SYL.matches(noTone(w.lowercase()))
 
+  private fun open(b: CharSequence, i: Int) = Regex("[iuy]*[^$VOWELS]*").matches(b.substring(i + 1))
+
   fun compose(raw: String): String {
-    val b = StringBuilder(); var tone = -1; var off = false; var changed = false
+    var b = StringBuilder(); var tone = -1; var off = false; var changed = false
+    var beforeW: String? = null; var prev = ' '
     for (k in raw) {
-      val c = k.lowercaseChar()
+      val c = k.lowercaseChar(); val p = prev; prev = c
       if (off) { b.append(c); continue }
       val t = "sfrxj".indexOf(c)
-      val hasV = b.any { it in VOWELS }
-      if (t >= 0 && hasV) {
+      val m = "aeo".indexOf(c)
+      val i = if (m >= 0) b.lastIndexOf(c.toString()) else -1
+      val j = if (m >= 0) b.lastIndexOf("âêô"[m].toString()) else -1
+      if (t >= 0 && b.any { it in VOWELS }) {
         if (tone == t) { tone = -1; off = true; b.append(c) } else { tone = t; changed = true }
       } else if (c == 'z' && tone >= 0) tone = -1
-      else if (c in "aeo" && b.lastIndexOf(c.toString()) >= 0) {
-        val i = b.lastIndexOf(c.toString()); b.setCharAt(i, "âêô"["aeo".indexOf(c)]); changed = true
-      } else if (c in "aeo" && b.indexOf("âêô"["aeo".indexOf(c)].toString()) >= 0) {
-        val i = b.indexOf("âêô"["aeo".indexOf(c)].toString()); b.setCharAt(i, c); b.append(c); off = true
-      } else if (c == 'w') {
-        val uo = b.lastIndexOf("uo"); val i = b.indexOfLast { it in "aou" }
-        if (uo >= 0) b.replace(uo, uo + 2, "ươ")
-        else if (i >= 0) b.setCharAt(i, "ăơư"["aou".indexOf(b[i])])
+      else if (i >= 0 && open(b, i)) { b.setCharAt(i, "âêô"[m]); changed = true }
+      else if (j >= 0 && open(b, j)) { b.setCharAt(j, c); b.append(c); off = true }
+      else if (c == 'w') {
+        val old = beforeW
+        if (p == 'w' && old != null) { b = StringBuilder(old).append('w'); off = true; continue }
+        beforeW = b.toString()
+        val qu = b.startsWith("qu"); val uo = b.lastIndexOf("uo"); val ua = b.lastIndexOf("ua")
+        val v = b.indexOfLast { it in "aou" }
+        if (uo >= 0 && !qu) b.replace(uo, uo + 2, "ươ")
+        else if (ua >= 0 && !qu) b.setCharAt(ua, 'ư')
+        else if (v >= 0) b.setCharAt(v, "ăơư"["aou".indexOf(b[v])])
         else b.append('ư')
         changed = true
       } else if (c == 'd' && b.startsWith("d")) { b.setCharAt(0, 'đ'); changed = true }
+      else if (c == 'd' && b.toString() == "đ") { b = StringBuilder("dd"); off = true }
       else b.append(c)
     }
     if (tone >= 0) {
@@ -46,10 +55,26 @@ object Telex {
       }
     }
     var out = Normalizer.normalize(b, Normalizer.Form.NFC)
-    if (changed && !off && b.any { it in VOWELS } && !valid(out)) out = raw.lowercase()
+    val foreign = out.any { it.code > 127 } && b.any { it in VOWELS } && !valid(out)
+    val split = off && Regex("[$VOWELS][^$VOWELS]+[$VOWELS]").containsMatchIn(out)
+    if (changed && (foreign || split)) out = raw.lowercase()
     return when {
       raw.length > 1 && raw.all { it.isUpperCase() } -> out.uppercase()
       raw.firstOrNull()?.isUpperCase() == true -> out.replaceFirstChar { it.uppercase() }
       else -> out }
+  }
+
+  /** Keystrokes that rebuild [word], so editing can continue after deleting a letter. */
+  fun toRaw(word: String): String {
+    val out = StringBuilder(); var tone = ""
+    for (ch in word) {
+      val parts = Normalizer.normalize(ch.toString(), Normalizer.Form.NFD)
+      parts.forEach { if (it in TONES) tone += "sfrxj"[TONES.indexOf(it)] }
+      val base = Normalizer.normalize(parts.filter { it !in TONES }, Normalizer.Form.NFC)
+      val low = base.lowercase()
+      val keys = mapOf("â" to "aa", "ê" to "ee", "ô" to "oo", "ă" to "aw", "ơ" to "ow", "ư" to "uw", "đ" to "dd")[low]
+      out.append(if (keys == null) base else if (base != low) keys.replaceFirstChar { it.uppercase() } else keys)
+    }
+    return out.toString() + tone
   }
 }

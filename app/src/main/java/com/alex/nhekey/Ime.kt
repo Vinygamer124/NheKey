@@ -106,7 +106,7 @@ class Ime : InputMethodService() {
       "globe" -> { commit(); lang = if (lang == "vi") "en" else "vi"; prev = ""; prefs.edit().putString("lang", lang).apply() }
       "mic" -> getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList
         .firstOrNull { "voice" in it.id.lowercase() }?.let { switchInputMethod(it.id) }
-      "del" -> if (raw.isNotEmpty()) { raw = raw.dropLast(1); ic.setComposingText(shown(), 1) } else {
+      "del" -> if (raw.isNotEmpty()) { raw = if (lang == "vi" && !private) Telex.toRaw(shown().dropLast(1)) else raw.dropLast(1); ic.setComposingText(shown(), 1) } else {
         // Deleting the space after a typed word reopens it for editing.
         val word = last
         if (word.isNotEmpty() && ic.getTextBeforeCursor(word.length + 1, 0)?.toString() == "$word ") {
@@ -181,10 +181,13 @@ class Ime : InputMethodService() {
           row("qwertyuiop", 52f + n, u); row("asdfghjkl", 106f + n, u); row("zxcvbnm", 160f + n, u)
           add("shift", 6f, 160f + n, u * 1.3f); add("del", w - 6 - u * 1.3f, 160f + n, u * 1.3f); bottom("123") }
         else -> {
-          val step = 54 + n / 3f; val num = page == "123"
-          row(if (num) "1234567890" else "[]{}#%^*+=", 52f, u); row(if (num) "-/:;()₫&@\"" else "_\\|~<>$¥€•", 52 + step, u)
-          row(".,?!'", 52 + step * 2, u * 1.35f)
-          add(if (num) "#+=" else "123", 6f, 52 + step * 2, u * 1.3f); add("del", w - 6 - u * 1.3f, 52 + step * 2, u * 1.3f)
+          val ys = if (n > 0) listOf(50f, 52f + n, 106f + n, 160f + n) else listOf(52f, 106f, 160f)
+          val rows = if (page == "123") listOf("1234567890", "@#₫_&-+()/", "*\"':;!?%=~")
+            else listOf("1234567890", "[]{}<>^|\\•", "$€¥£°©®×÷§")
+          val shown = if (n > 0) rows else rows.drop(if (page == "123") 0 else 1).take(2)
+          shown.forEachIndexed { i, r -> row(r, ys[i], u, if (n > 0 && i == 0) 40f else 43f) }
+          add(if (page == "123") "#+=" else "123", 6f, ys.last(), u * 1.3f); add("del", w - 6 - u * 1.3f, ys.last(), u * 1.3f)
+          row(if (page != "123") "«»“”±√" else if (n > 0) "…`–·¿¡" else "\"':;!?", ys.last(), u)
           bottom("abc") }
       }
       keys = out
@@ -228,7 +231,7 @@ class Ime : InputMethodService() {
         when (k.id) {
           "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
           "space" -> text(if (lang == "vi") "Tiếng Việt" else "English", x, y, 14f, Color.GRAY)
-          "," -> { c.save(); c.scale(.6f, .6f, x, r.top + 12 * d); icon(c, "emoji", x, r.top + 12 * d, ink); c.restore(); text(",", x, y + 6 * d, 22f) }
+          "," -> { c.save(); c.scale(.5f, .5f, x, r.top + 10 * d * h); icon(c, "emoji", x, r.top + 10 * d * h, ink); c.restore(); text(",", x, y + 3 * d * h, 20f) }
           "abc" -> text("ABC", x, y, 15f)
           "123" -> text("?123", x, y, 15f)
           "#+=" -> text("#+=", x, y, 15f)
