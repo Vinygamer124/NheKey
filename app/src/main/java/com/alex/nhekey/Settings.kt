@@ -23,6 +23,7 @@ class Settings : AppCompatActivity() {
     button("2. Chọn NheKey") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
     toggle("Vuốt để nhập từ", "swipe")
     toggle("Hiện hàng phím số", "numbers")
+    toggle("Phím w đơn gõ thành ư", "wu")
     toggle("Rung khi gõ", "vibrate")
     fun slider(t: String, key: String, def: Int, from: Int, to: Int) {
       label(t, 14f)

@@ -17,13 +17,14 @@ class Ime : InputMethodService() {
   private val prefs by lazy { getSharedPreferences("set", 0) }
   private var lang = "vi"; private var page = "abc"; private var shift = 0
   private var raw = ""; private var prev = ""; private var last = ""; private var private = false
-  private var autoSpace = false; private var swiped: String? = null; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
+  private var autoSpace = false; private var glide = false; private var gap = false; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
 
   override fun onCreate() { super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!! }
   override fun onCreateInputView(): View = Board(this).also { board = it }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
-    raw = ""; prev = ""; last = ""; swiped = null
+    raw = ""; prev = ""; last = ""; glide = false
+    Telex.wToU = prefs.getBoolean("wu", true)
     val cls = e.inputType and InputType.TYPE_MASK_CLASS
     val v = e.inputType and InputType.TYPE_MASK_VARIATION
     private = (cls == InputType.TYPE_CLASS_TEXT && v in listOf(128, 144, 224)) ||
@@ -31,7 +32,9 @@ class Ime : InputMethodService() {
     page = if (cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_NUMBER) "pad" else "abc"
     shift = if (currentInputConnection?.getCursorCapsMode(e.inputType) != 0) 1 else 0
     val cm = getSystemService(ClipboardManager::class.java)
-    clip = if (private) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
+    val at = cm.primaryClipDescription?.timestamp ?: 0L
+    val stale = at == prefs.getLong("pasted", -1) || System.currentTimeMillis() - at > 180_000
+    clip = if (private || stale) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
     tintNavigationBar()
     if (::board.isInitialized) board.requestLayout()
     refresh()
@@ -62,30 +65,19 @@ class Ime : InputMethodService() {
     if (!private) dict.learn(lang, prev, w)
     last = w; lastRaw = raw; prev = w; raw = ""
   }
-  /** True while the swiped word is still right before the cursor. */
-  private fun atSwiped() = swiped?.let { currentInputConnection.getTextBeforeCursor(it.length, 0)?.toString() == it } == true
-  private fun putSwiped(word: String) {
+  private fun glideWord(word: String) {
     val ic = currentInputConnection
+    commit()
     val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+    gap = before.isNotEmpty() && !before[0].isWhitespace() && before[0] !in "([{\""
+    if (gap) ic.commitText(" ", 1)
     val w = if (shift > 0) word.replaceFirstChar { it.uppercase() } else word
-    val t = if (before.isEmpty() || before[0].isWhitespace() || before[0] in "([{\"") w else " $w"
-    ic.commitText(t, 1); swiped = t
-    if (!private) dict.learn(lang, prev, w)
+    raw = if (lang == "vi") Telex.toRaw(w) else w
+    ic.setComposingText(shown(), 1); glide = true
     if (shift == 1) shift = 0
   }
-  private fun dropSwiped() {
-    val t = swiped ?: return
-    currentInputConnection.deleteSurroundingText(t.length, 0)
-    if (!private) dict.learn(lang, prev, t.trim(), -1)
-    swiped = null
-  }
   private fun pick(w: String) {
-    if (atSwiped()) { // replace the swiped word instead of adding another
-      val old = swiped!!; val cap = old.trim().first().isUpperCase(); dropSwiped()
-      if (cap && shift == 0) shift = 1
-      putSwiped(w); return
-    }
-    swiped = null
+    glide = false
     val s = if (shift > 0 || shown().firstOrNull()?.isUpperCase() == true) w.replaceFirstChar { it.uppercase() } else w
     currentInputConnection.commitText("$s ", 1)
     if (!private) dict.learn(lang, prev, s)
@@ -96,10 +88,14 @@ class Ime : InputMethodService() {
     val ic = currentInputConnection ?: return
     if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
     autoSpace = false
-    if (id == "del" && atSwiped()) { dropSwiped(); refresh(); return }
     val letter = page == "abc" && id.length == 1 && id[0].isLetter()
-    if (letter && atSwiped()) { prev = swiped!!.trim(); ic.commitText(" ", 1) }
-    if (letter || id.length == 1 || id == "space" || id == "enter" || id == "del") swiped = null
+    if (glide && raw.isNotEmpty()) {
+      if (id == "del") { // remove the whole swiped word
+        raw = ""; ic.commitText("", 1); if (gap) ic.deleteSurroundingText(1, 0)
+        glide = false; refresh(); return }
+      if (letter && lang == "en") { commit(); ic.commitText(" ", 1) }
+    }
+    if (id != "shift") glide = false
     when (id) {
       "shift" -> shift = (shift + 1) % 3
       "123", "#+=", "abc", "emoji" -> { commit(); page = id }
@@ -299,7 +295,8 @@ class Ime : InputMethodService() {
           } else if (page != "emoji" && y < 48 * d * h) {
             val paste = clip
             if (x > width - 48 * d) press("mic")
-            else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null; refresh() }
+            else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
+              prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
           } else {
             down = hit(x, y)
@@ -333,7 +330,7 @@ class Ime : InputMethodService() {
             swiping = false; commit()
             val at = keys.filter { it.id.length == 1 && it.id[0].isLetter() }.associate { it.id[0] to (it.r.centerX() to it.r.centerY()) }
             val found = dict.swipe(lang, prev, path, at, width / 10f)
-            if (found.isNotEmpty()) { if (atSwiped()) prev = swiped!!.trim(); swiped = null; putSwiped(found[0]); bar = found }
+            if (found.isNotEmpty()) { glideWord(found[0]); bar = found }
           } else if (k != null && k.id.startsWith("tab")) {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && k.id != "del") press(k.id)

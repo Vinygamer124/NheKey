@@ -2,6 +2,7 @@ package com.alex.nhekey
 import java.text.Normalizer
 
 object Telex {
+  var wToU = true
   private const val TONES = "\u0301\u0300\u0309\u0303\u0323" // s f r x j
   private const val VOWELS = "aăâeêioôơuưy"
   private val SYL = Regex("(|b|c|ch|d|đ|g|gh|gi|h|k|kh|l|m|n|ng|ngh|nh|p|ph|qu|r|s|t|th|tr|v|x)[$VOWELS]{1,3}(|c|ch|m|n|ng|nh|p|t)")
@@ -37,7 +38,8 @@ object Telex {
         if (uo >= 0 && !qu) b.replace(uo, uo + 2, "ươ")
         else if (ua >= 0 && !qu) b.setCharAt(ua, 'ư')
         else if (v >= 0) b.setCharAt(v, "ăơư"["aou".indexOf(b[v])])
-        else b.append('ư')
+        else if (wToU) b.append('ư')
+        else { b.append('w'); beforeW = null }
         changed = true
       } else if (c == 'd' && b.startsWith("d")) { b.setCharAt(0, 'đ'); changed = true }
       else if (c == 'd' && b.toString() == "đ") { b = StringBuilder("dd"); off = true }
