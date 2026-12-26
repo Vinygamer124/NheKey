@@ -151,7 +151,7 @@ class Ime : InputMethodService() {
       if (Build.VERSION.SDK_INT >= 35) { inset = i.getInsets(WindowInsets.Type.navigationBars()).bottom; requestLayout() }
       return super.onApplyWindowInsets(i)
     }
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((266 + numbers) * d * h + lift).toInt() + inset)
+    override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(wSpec), ((266 + numbers) * d * h + lift).toInt() + inset)
 
     private fun maxScroll() = maxOf(0f, (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h - (gridBottom - gridTop))
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
