@@ -145,7 +145,7 @@ class Settings : AppCompatActivity() {
       choice(R.string.accent, "accent", listOf(R.string.blue, R.string.green, R.string.purple, R.string.orange, R.string.pink).map(::getString))
       toggle(R.string.borders, "borders")
       button(getString(R.string.pick_image)) { pickImage.launch("image/*") }
-      button(getString(R.string.remove_image), true) { background.delete() }
+      button(getString(R.string.remove_image), true) { this@Settings.background.delete() }
     }
     col.card(getString(R.string.arrangement)) {
       choice(R.string.one_hand, "onehand", listOf(R.string.off, R.string.left, R.string.right).map(::getString))
