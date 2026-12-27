@@ -70,7 +70,7 @@ class Settings : AppCompatActivity() {
     super.onCreate(s)
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), dp(24)) }
     col.text("NheKey", M.style.TextAppearance_Material3_DisplaySmall)
-    col.text("Bàn phím Việt – Anh gọn nhẹ, không dùng mạng", M.style.TextAppearance_Material3_BodyMedium, .7f)
+    col.text("Bàn phím đa ngôn ngữ gọn nhẹ, không dùng mạng", M.style.TextAppearance_Material3_BodyMedium, .7f)
     col.card("Thiết lập") {
       status = text("", M.style.TextAppearance_Material3_BodyMedium)
       enable = button("Bật NheKey") { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }

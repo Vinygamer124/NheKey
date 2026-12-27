@@ -4,7 +4,7 @@ A lightweight Android keyboard written in Kotlin, with an iOS-inspired look.
 
 ## Features
 - Light and dark mode (follows the system), SF Pro Display typeface
-- Vietnamese (Telex) and English, switched with the globe key
+- Vietnamese (Telex) and 11 other Latin-script languages, switched with the globe key
 - Next-word and prefix suggestions, clipboard paste bar
 - Optional swipe typing
 - Silent on-device learning: plausible new words are suggested after three uses; nothing is shown or asked

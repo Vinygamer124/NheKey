@@ -40,23 +40,23 @@ class Dict(private val ctx: Context) {
   /** A common word one neighbouring-key slip away from [raw], or null. */
   fun fix(l: String, rows: List<String>, prev: String, raw: String, shown: String, compose: (String) -> String): String? {
     if (!ready(l)) return null
-    val d = words(l); val w = shown.lowercase()
+    val d = words(l); val w = shown.lowercase(loc(l))
     if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 3) return null
     val own = d[w]?.freq ?: 0
     if (l != "vi" && l != "en") { // put back missing accents: "tambien" -> "también"
       val accented = d.entries.filter { it.value.bare == w && it.key != w }.maxByOrNull { it.value.freq }
       if (accented != null && accented.value.freq >= maxOf(500, own * 20))
-        return if (shown[0].isUpperCase()) accented.key.replaceFirstChar(Char::uppercaseChar) else accented.key
+        return if (shown[0].isUpperCase()) cap(accented.key, l) else accented.key
     }
     if (own >= 20) return null
-    val next = d[prev.lowercase()]?.next ?: emptyList()
+    val next = d[prev.lowercase(loc(l))]?.next ?: emptyList()
     var best: String? = null; var top = 0.0
     for (i in raw.indices) for (c in Keys.near(rows, raw[i])) {
-      val typed = raw.substring(0, i) + (if (raw[i].isUpperCase()) c.uppercaseChar() else c) + raw.substring(i + 1)
-      val out = compose(typed); val key = out.lowercase()
+      val typed = raw.substring(0, i) + (if (raw[i].isUpperCase()) up(c, l) else c) + raw.substring(i + 1)
+      val out = compose(typed); val key = out.lowercase(loc(l))
       val freq = d[key]?.freq ?: continue
       if (freq < 500 || freq < own * 50) continue
-      val score = ln(freq.toDouble()) + (if (key in next) 4 else 0) + 2 * habit(l, prev.lowercase(), key)
+      val score = ln(freq.toDouble()) + (if (key in next) 4 else 0) + 2 * habit(l, prev.lowercase(loc(l)), key)
       if (score > top) { top = score; best = out }
     }
     return best
@@ -64,32 +64,43 @@ class Dict(private val ctx: Context) {
 
   private fun count(l: String, w: String) = prefs.getInt("u:$l:$w", 0)
   private fun habit(l: String, p: String, w: String) = prefs.getInt("b:$l:$p $w", 0)
-  private val learned = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
-  private fun mine(l: String) = learned.computeIfAbsent(l) {
-    prefs.all.keys.filter { it.startsWith("u:$l:") }.map { it.substring(3 + l.length) }.filter { count(l, it) >= 3 }
+  private val learned = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+  private fun mine(l: String): Set<String> = learned.computeIfAbsent(l) {
+    newSet().apply { prefs.all.keys.filter { it.startsWith("u:$l:") }.map { it.substring(3 + l.length) }.filterTo(this) { count(l, it) >= 3 } }
+  }
+  private fun newSet(): MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+  /** "t:lang:two words" -> next words. Read from disk once, then kept in memory. */
+  private val triples by lazy {
+    java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>().also { m ->
+      for (k in prefs.all.keys) if (k.startsWith("t:"))
+        m.computeIfAbsent(k.substringBeforeLast(' ')) { newSet() }.add(k.substringAfterLast(' '))
+    }
   }
 
   /** Judge an unknown token: only plausible words are ever counted. */
   private fun plausible(l: String, w: String) = w.length in 2..15 && w.all(Char::isLetter) &&
     !Regex("(.)\\1\\1").containsMatchIn(w) &&
     if (l == "vi") Telex.valid(w)
-    else w.any { it in "aeiouy" } && !Regex("[^aeiouy]{5}").containsMatchIn(w)
+    else w.any { it in "aeiouyąęóıöü" } && !Regex("[^aeiouy]{5}").containsMatchIn(w)
 
   fun learn(l: String, prev: String, word: String, delta: Int = 1) {
     if (!ready(l)) return // still loading: skip rather than stall the key press
-    val w = word.lowercase()
+    val w = word.lowercase(loc(l))
     if (w !in words(l) && !plausible(l, w)) return
     prefs.edit().putInt("u:$l:$w", maxOf(0, count(l, w) + delta))
-      .putInt("b:$l:${prev.lowercase()} $w", maxOf(0, habit(l, prev.lowercase(), w) + delta)).apply()
-    if (before.isNotEmpty() && prev.isNotEmpty() && delta > 0)
-      prefs.edit().putBoolean("t:$l:${before.lowercase()} ${prev.lowercase()} $w", true).apply()
-    learned.remove(l)
+      .putInt("b:$l:${prev.lowercase(loc(l))} $w", maxOf(0, habit(l, prev.lowercase(loc(l)), w) + delta)).apply()
+    if (before.isNotEmpty() && prev.isNotEmpty() && delta > 0) {
+      val context = "t:$l:${before.lowercase(loc(l))} ${prev.lowercase(loc(l))}"
+      prefs.edit().putBoolean("$context $w", true).apply()
+      triples.computeIfAbsent(context) { newSet() }.add(w)
+    }
+    learned.computeIfPresent(l) { _, set -> if (count(l, w) >= 3) set.add(w) else set.remove(w); set }
   }
 
   fun suggest(l: String, prev: String, prefix: String): List<String> {
-    val d = words(l); val p = prev.lowercase(); val q = prefix.lowercase()
-    val two = "${before.lowercase()} $p"
-    val mineTwo = prefs.all.keys.filter { it.startsWith("t:$l:$two ") }.map { it.substringAfterLast(' ') }
+    val d = words(l); val p = prev.lowercase(loc(l)); val q = prefix.lowercase(loc(l))
+    val two = "${before.lowercase(loc(l))} $p"
+    val mineTwo = triples["t:$l:$two"].orEmpty()
     // Two-word context (typed, then bundled) ranks ahead of the one-word list.
     val next = (mineTwo + (contexts["$l:$two"] ?: emptyList()) + (d[p]?.next ?: emptyList())).distinct()
     val plain = Telex.bare(q) == q
@@ -112,7 +123,7 @@ class Dict(private val ctx: Context) {
 
   /** Swipe decoding: compare the finger path with each word's ideal key path. */
   fun swipe(l: String, prev: String, path: List<Pair<Float, Float>>, key: Map<Char, Pair<Float, Float>>, unit: Float): List<String> {
-    val a = resample(path); val next = words(l)[prev.lowercase()]?.next ?: emptyList()
+    val a = resample(path); val next = words(l)[prev.lowercase(loc(l))]?.next ?: emptyList()
     fun near(c: Char, p: Pair<Float, Float>) = key[c]?.let { dist(it, p) < unit * 1.3f } == true
     return words(l).entries.asSequence()
       .filter { val s = it.value.bare; s.length > 1 && near(s.first(), path.first()) && near(s.last(), path.last()) }
@@ -156,4 +167,10 @@ object Keys {
 
 /** Languages with a bundled dictionary (assets/<code>.bin), in globe-key order. */
 val LANGS = linkedMapOf("vi" to "Tiếng Việt", "en" to "English", "id" to "Indonesia",
-  "es" to "Español", "pt" to "Português", "fr" to "Français", "de" to "Deutsch")
+  "es" to "Español", "pt" to "Português", "fr" to "Français", "de" to "Deutsch",
+  "it" to "Italiano", "nl" to "Nederlands", "tl" to "Tagalog", "pl" to "Polski", "tr" to "Türkçe")
+
+/** Turkish has a dotted and a dotless i, so casing depends on the language. */
+fun loc(l: String): java.util.Locale = if (l == "tr") java.util.Locale("tr") else java.util.Locale.ROOT
+fun up(c: Char, l: String) = if (l == "tr" && c == 'i') 'İ' else c.uppercaseChar()
+fun cap(s: String, l: String) = s.replaceFirstChar { up(it, l) }

@@ -8,7 +8,7 @@ object Telex {
   private val SYL = Regex("(|b|c|ch|d|đ|g|gh|gi|h|k|kh|l|m|n|ng|ngh|nh|p|ph|qu|r|s|t|th|tr|v|x)[$VOWELS]{1,3}(|c|ch|m|n|ng|nh|p|t)")
   private val MARKS = Regex("\\p{Mn}")
   fun bare(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
-    .replace(MARKS, "").replace('đ', 'd').replace('Đ', 'D')
+    .replace(MARKS, "").replace('đ', 'd').replace('Đ', 'D').replace('ı', 'i').replace('ł', 'l').replace('Ł', 'L')
   private fun noTone(s: String) = Normalizer.normalize(Normalizer.normalize(s, Normalizer.Form.NFD)
     .filter { it !in TONES }, Normalizer.Form.NFC)
   fun valid(w: String): Boolean {
