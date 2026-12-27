@@ -14,11 +14,15 @@ class Dict(private val ctx: Context) {
     HashMap<String, Word>(40000).also { m ->
       GZIPInputStream(ctx.assets.open("$lang.bin")).bufferedReader().forEachLine {
         val p = it.split('\t')
-        m[p[0]] = Word(p[1].toInt(), p[2].split(' ').filter(String::isNotEmpty), Telex.bare(p[0]))
+        val bare = if (p[0].all { c -> c.code < 128 }) p[0] else Telex.bare(p[0]) // plain words need no normalising
+        m[p[0]] = Word(p[1].toInt(), p[2].split(' ').filter(String::isNotEmpty), bare)
       }
     }
   }
   private val starts = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
+  /** True once [l] is fully loaded. Never blocks, so the UI thread can ask. */
+  fun ready(l: String) = starts.containsKey(l)
+
   /** Highest frequency of any word beginning with this accent-free text. */
   fun prefixes(l: String) = starts.computeIfAbsent(l) {
     HashMap<String, Int>(80000).also { m ->
@@ -30,14 +34,15 @@ class Dict(private val ctx: Context) {
   }
 
   /** A common word one neighbouring-key slip away from [raw], or null. */
-  fun fix(l: String, prev: String, raw: String, shown: String, compose: (String) -> String): String? {
+  fun fix(l: String, rows: List<String>, prev: String, raw: String, shown: String, compose: (String) -> String): String? {
+    if (!ready(l)) return null
     val d = words(l); val w = shown.lowercase()
     if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 3) return null
     val own = d[w]?.freq ?: 0
     if (own >= 20) return null
     val next = d[prev.lowercase()]?.next ?: emptyList()
     var best: String? = null; var top = 0.0
-    for (i in raw.indices) for (c in Keys.near(raw[i])) {
+    for (i in raw.indices) for (c in Keys.near(rows, raw[i])) {
       val typed = raw.substring(0, i) + (if (raw[i].isUpperCase()) c.uppercaseChar() else c) + raw.substring(i + 1)
       val out = compose(typed); val key = out.lowercase()
       val freq = d[key]?.freq ?: continue
@@ -62,6 +67,7 @@ class Dict(private val ctx: Context) {
     else w.any { it in "aeiouy" } && !Regex("[^aeiouy]{5}").containsMatchIn(w)
 
   fun learn(l: String, prev: String, word: String, delta: Int = 1) {
+    if (!ready(l)) return // still loading: skip rather than stall the key press
     val w = word.lowercase()
     if (w !in words(l) && !plausible(l, w)) return
     prefs.edit().putInt("u:$l:$w", maxOf(0, count(l, w) + delta))
@@ -118,11 +124,17 @@ class Dict(private val ctx: Context) {
   }
 }
 
-/** Which letters sit next to each other on the QWERTY layout. */
+/** Letter layouts, and which letters sit next to each other on the current one. */
 object Keys {
-  private val at = listOf("qwertyuiop" to 0f, "asdfghjkl" to .5f, "zxcvbnm" to 1.5f)
-    .flatMapIndexed { row, (s, x) -> s.mapIndexed { i, c -> c to (x + i to row) } }.toMap()
-  fun near(c: Char): List<Char> {
+  val layouts = linkedMapOf(
+    "QWERTY" to listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"),
+    "AZERTY" to listOf("azertyuiop", "qsdfghjklm", "wxcvbn"),
+    "QWERTZ" to listOf("qwertzuiop", "asdfghjkl", "yxcvbnm"),
+    "Dvorak" to listOf("pyfgcrl", "aoeuidhtns", "qjkxbmwvz"))
+  fun rows(name: String?) = layouts[name] ?: layouts.getValue("QWERTY")
+
+  fun near(rows: List<String>, c: Char): List<Char> {
+    val at = rows.flatMapIndexed { row, s -> s.mapIndexed { i, ch -> ch to (i + (10 - s.length) / 2f to row) } }.toMap()
     val (x, y) = at[c.lowercaseChar()] ?: return emptyList()
     return at.filter { (k, p) -> k != c.lowercaseChar() && kotlin.math.abs(p.first - x) <= 1f && kotlin.math.abs(p.second - y) <= 1 }.keys.toList()
   }

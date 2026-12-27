@@ -53,6 +53,18 @@ class Settings : AppCompatActivity() {
       addOnChangeListener { _, v, _ -> label.text = "$t: ${v.toInt()}$unit"; prefs.edit().putInt(key, v.toInt()).apply() } })
   }
 
+  private fun LinearLayout.layouts(title: String, lang: String, names: List<String>) {
+    text(title, M.style.TextAppearance_Material3_BodyLarge)
+    val group = RadioGroup(context)
+    val chosen = prefs.getString("layout_$lang", "QWERTY")
+    names.forEach { name ->
+      group.addView(RadioButton(context).apply {
+        id = View.generateViewId(); text = name; isChecked = name == chosen
+        setOnClickListener { prefs.edit().putString("layout_$lang", name).apply() } }, LinearLayout.LayoutParams(-1, dp(48)))
+    }
+    addView(group)
+  }
+
   override fun onCreate(s: Bundle?) {
     DynamicColors.applyToActivityIfAvailable(this)
     super.onCreate(s)
@@ -74,6 +86,10 @@ class Settings : AppCompatActivity() {
       toggle("Phím w thành ư", "Tắt nếu muốn w đứng một mình vẫn là w", "wu")
       toggle("Hàng phím số", "Hiện dãy 0–9 phía trên chữ cái", "numbers")
       toggle("Rung khi gõ", "Phản hồi nhẹ mỗi lần chạm phím", "vibrate")
+    }
+    col.card("Bố cục bàn phím") {
+      layouts("Tiếng Việt", "vi", listOf("QWERTY", "AZERTY", "QWERTZ"))
+      layouts("Tiếng Anh", "en", listOf("QWERTY", "AZERTY", "QWERTZ", "Dvorak"))
     }
     col.card("Kích thước") {
       slider("Chiều cao", "height", 80, 65, 110, "%")
