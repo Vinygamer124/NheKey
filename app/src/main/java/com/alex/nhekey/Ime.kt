@@ -11,11 +11,7 @@ import android.view.inputmethod.EditorInfo
 
 class Key(val id: String, val r: RectF)
 
-private val PANELS = mapOf("menu" to "Menu", "select" to "Chọn văn bản", "clips" to "Bảng nhớ tạm")
-private val LABELS = mapOf("m:select" to "Chọn văn bản", "m:clips" to "Bảng nhớ tạm", "m:settings" to "Cài đặt",
-  "s:left" to "←", "s:right" to "→", "s:up" to "↑", "s:down" to "↓", "s:home" to "Đầu dòng", "s:end" to "Cuối dòng",
-  "s:mode" to "Chọn", "s:all" to "Chọn tất cả", "s:copy" to "Sao chép", "s:cut" to "Cắt", "s:paste" to "Dán", "clipclear" to "Xoá lịch sử")
-
+private val PANELS = setOf("menu", "select", "clips")
 /** Long-press letters per language, most common first. */
 private val ACCENTS = mapOf(
   "fr" to mapOf('a' to "àâæ", 'c' to "ç", 'e' to "éèêë", 'i' to "îï", 'o' to "ôœ", 'u' to "ùûü", 'y' to "ÿ"),
@@ -256,6 +252,21 @@ class Ime : InputMethodService() {
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate()
       }
     }
+    private var shownPage = "abc"; private var anim = 1f; private var fromPanel = false
+    private var flashId = ""; private var flashAt = 0L
+    private val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+      duration = 200; interpolator = android.view.animation.DecelerateInterpolator()
+      addUpdateListener { anim = it.animatedValue as Float; invalidate() }
+    }
+    /** The three lines fold into a back arrow as a panel opens. [m] runs from 0 to 1. */
+    private fun menuButton(c: Canvas, m: Float, color: Int) {
+      val x = 26 * d; val y = 25 * d * h
+      fun mix(a: Float, b: Float) = (a + (b - a) * m - 12) * d
+      p.color = color; p.strokeWidth = 1.9f * d; p.strokeCap = Paint.Cap.ROUND
+      c.drawLine(x + mix(4f, 5f), y + mix(7f, 12f), x + mix(20f, 12f), y + mix(7f, 5f), p)
+      c.drawLine(x + mix(4f, 5f), y + mix(12f, 12f), x + mix(20f, 20f), y + mix(12f, 12f), p)
+      c.drawLine(x + mix(4f, 5f), y + mix(17f, 12f), x + mix(20f, 12f), y + mix(17f, 19f), p)
+    }
     private fun cased(ch: Char) = (if (shift > 0) up(ch, lang) else ch).toString()
     private val recent get() = prefs.getString("recent", "")!!.split(' ').filter { it.isNotEmpty() }
     private val gridTop get() = 44 * d * h
@@ -299,7 +310,7 @@ class Ime : InputMethodService() {
             line.split(" ").forEachIndexed { col, id -> add(id, 4 + col * (c + 4), 52 + row * step, c, 46f) } } }
         "clips" -> {
           for (i in history.indices) add("clip:$i", 4f, 52f + i * 35, w - 8, 32f)
-          add("clipclear", w / 2 - 70, 230f + n, 140f, 32f) }
+          add("clipclear", w / 2 - 120, 230f + n, 240f, 32f) }
         "abc" -> {
           if (n > 0) row("1234567890", 50f, u, 42f)
           val (top, mid, low) = letters()
@@ -323,6 +334,14 @@ class Ime : InputMethodService() {
 
     override fun onDraw(c: Canvas) {
       layout()
+      if (shownPage != page) {
+        fromPanel = shownPage in PANELS
+        val animate = fromPanel || page in PANELS
+        shownPage = page; animator.cancel()
+        if (animate) { anim = 0f; animator.start() } else anim = 1f
+      }
+      val strings = Strings.of(lang)
+      val morph = if (page in PANELS) (if (fromPanel) 1f else anim) else (if (fromPanel) 1f - anim else 0f)
       val face = Color.parseColor(if (dark) "#525255" else "#FFFFFF")
       val ink = if (dark) Color.WHITE else Color.BLACK
       p.color = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
@@ -337,22 +356,25 @@ class Ime : InputMethodService() {
           val y = gridTop + i / 8 * ch - scroll
           if (y > gridTop - ch && y < gridBottom) c.drawText(e, i % 8 * cw + cw / 2, y + 34 * d * h, ep) }
         c.restore()
-        text(if (list.isEmpty()) "Chưa có emoji gần đây" else "Emoji", width / 2f, 24 * d * h, 14f, Color.GRAY)
+        text(if (list.isEmpty()) strings.noEmoji else "Emoji", width / 2f, 24 * d * h, 14f, Color.GRAY)
       } else if (page in PANELS) {
-        icon(c, "menu", 26 * d, 25 * d * h, ink)
-        text(PANELS.getValue(page), width / 2f, 25 * d * h, 16f)
-        if (page == "clips" && history.isEmpty()) text("Chưa có nội dung đã sao chép", width / 2f, 120 * d * h, 14f, Color.GRAY)
+        menuButton(c, morph, ink)
+        text(when (page) { "select" -> strings.select; "clips" -> strings.clips; else -> strings.menu }, width / 2f, 25 * d * h, 16f)
+        if (page == "clips" && history.isEmpty()) text(strings.noClips, width / 2f, 120 * d * h, 14f, Color.GRAY)
       } else {
-        icon(c, "menu", 26 * d, 25 * d * h, ink)
+        menuButton(c, morph, ink)
         val paste = clip; val barWidth = width - 96 * d
         if (paste != null && raw.isEmpty()) {
-          text("Dán", width / 2f, 15 * d * h, 15f)
+          text(strings.paste, width / 2f, 15 * d * h, 15f)
           text(paste.replace('\n', ' ').take(28), width / 2f, 34 * d * h, 12f, Color.GRAY)
         } else bar.forEachIndexed { i, t ->
           text(t, 48 * d + barWidth * (i * 2 + 1) / 6, 25 * d * h, 17f)
           if (i > 0) c.drawRect(48 * d + barWidth * i / 3, 12 * d * h, 48 * d + barWidth * i / 3 + d, 38 * d * h, p.apply { color = 0x33888888 }) }
         icon(c, "mic", width - 26 * d, 25 * d * h, ink)
       }
+      val layer = c.saveLayerAlpha(0f, 46 * d * h, width.toFloat(), height.toFloat(), (anim * 255).toInt())
+      c.translate(0f, (1f - anim) * 18 * d)
+      val flash = 1f - (android.os.SystemClock.uptimeMillis() - flashAt) / 220f
       for (k in keys) {
         val r = k.r; val x = r.centerX(); val y = r.centerY()
         if (k.id.startsWith("tab")) {
@@ -360,9 +382,25 @@ class Ime : InputMethodService() {
           c.save(); c.scale(.75f, .75f, x, y); icon(c, k.id.substringAfter(':'), x, y, if (active) 0xFF4C8DFF.toInt() else Color.GRAY); c.restore()
           continue
         }
-        p.color = if (k == down || (k.id == "s:mode" && selecting)) Color.GRAY else face; c.drawRoundRect(r, 9 * d, 9 * d, p)
+        p.color = if (k == down || (k.id == "s:mode" && selecting)) Color.GRAY else face; val shrink = if (page in PANELS && k == down) 2 * d else 0f
+        c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
+        if (flash > 0f && k.id == flashId) { p.color = Color.argb((flash * 110).toInt(), 0, 122, 255); c.drawRoundRect(r, 9 * d, 9 * d, p) }
+        /** Icon above a small caption. */
+        fun tile(label: String) { c.save(); c.scale(.75f, .75f, x, r.top + 13 * d * h); icon(c, k.id, x, r.top + 13 * d * h, ink); c.restore()
+          text(label, x, r.bottom - 9 * d * h, 11f) }
+        /** Icon on the left, label in the middle. */
+        fun wide(label: String) { icon(c, k.id, r.left + 30 * d, y, ink); text(label, x, y, 15f) }
         when (k.id) {
-          in LABELS -> text(LABELS.getValue(k.id), x, y, 15f)
+          "m:select" -> wide(strings.select)
+          "m:clips" -> wide(strings.clips)
+          "m:settings" -> wide(strings.settings)
+          "clipclear" -> wide(strings.clear)
+          "s:mode" -> tile(strings.mode)
+          "s:all" -> tile(strings.all)
+          "s:copy" -> tile(strings.copy)
+          "s:cut" -> tile(strings.cut)
+          "s:paste" -> tile(strings.paste)
+          "s:left", "s:right", "s:up", "s:down", "s:home", "s:end" -> icon(c, k.id, x, y, ink)
           "clip:0", "clip:1", "clip:2", "clip:3", "clip:4" -> text(history.getOrNull(k.id.last() - '0').orEmpty().replace('\n', ' ').take(36), x, y, 14f)
           "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
           "space" -> text(LANGS.getValue(lang), x, y, 14f, Color.GRAY)
@@ -373,6 +411,8 @@ class Ime : InputMethodService() {
           else -> text(if (page == "abc" && shift > 0) k.id.uppercase(loc(lang)) else k.id, x, y, 22f)
         }
       }
+      c.restoreToCount(layer)
+      if (flash > 0f) postInvalidateOnAnimation()
       down?.takeIf { alts.isEmpty() && !swiping && page == "abc" && it.id.length == 1 && it.id[0].isLetter() }?.let {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(it.r.left - 8 * d, it.r.top - 50 * d, it.r.right + 8 * d, it.r.top, 12 * d, 12 * d, p); p.clearShadowLayer()
@@ -406,7 +446,24 @@ class Ime : InputMethodService() {
       p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
       c.save(); c.translate(x - 12 * d, y - 12 * d); c.scale(d, d)
       when (id) {
-        "menu" -> { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f) }
+        "s:left" -> { line(20f, 12f, 4f, 12f); line(10f, 6f, 4f, 12f, 10f, 18f) }
+        "s:right" -> { line(4f, 12f, 20f, 12f); line(14f, 6f, 20f, 12f, 14f, 18f) }
+        "s:up" -> { line(12f, 20f, 12f, 4f); line(6f, 10f, 12f, 4f, 18f, 10f) }
+        "s:down" -> { line(12f, 4f, 12f, 20f); line(6f, 14f, 12f, 20f, 18f, 14f) }
+        "s:home" -> { line(4f, 5f, 4f, 19f); line(21f, 12f, 8f, 12f); line(13f, 7f, 8f, 12f, 13f, 17f) }
+        "s:end" -> { line(20f, 5f, 20f, 19f); line(3f, 12f, 16f, 12f); line(11f, 7f, 16f, 12f, 11f, 17f) }
+        "s:mode", "m:select" -> { line(9f, 4f, 15f, 4f); line(12f, 4f, 12f, 20f); line(9f, 20f, 15f, 20f); line(7f, 8f, 3f, 12f, 7f, 16f); line(17f, 8f, 21f, 12f, 17f, 16f) }
+        "s:all" -> {
+          for ((a, b) in listOf(3f to 3f, 21f to 3f, 3f to 21f, 21f to 21f)) { val dx = if (a < 12) 5f else -5f; line(a + dx, b, a, b, a, b + dx * if ((a < 12) == (b < 12)) 1f else -1f) }
+          q.addRect(8f, 8f, 16f, 16f, Path.Direction.CW) }
+        "s:copy" -> { q.addRoundRect(9f, 9f, 21f, 21f, 2f, 2f, Path.Direction.CW); line(5f, 15f, 3f, 15f, 3f, 3f, 15f, 3f, 15f, 5f) }
+        "s:cut" -> { q.addCircle(6f, 6f, 3f, Path.Direction.CW); q.addCircle(6f, 18f, 3f, Path.Direction.CW); line(8.5f, 8f, 20f, 18f); line(8.5f, 16f, 20f, 6f) }
+        "s:paste", "m:clips" -> { line(8f, 5f, 5f, 5f, 5f, 22f, 19f, 22f, 19f, 5f, 16f, 5f); q.addRoundRect(8f, 2.5f, 16f, 7.5f, 1.5f, 1.5f, Path.Direction.CW); line(9f, 12f, 15f, 12f); line(9f, 16f, 15f, 16f) }
+        "m:settings" -> {
+          q.addCircle(12f, 12f, 3f, Path.Direction.CW); q.addCircle(12f, 12f, 7f, Path.Direction.CW)
+          for (n in 0 until 8) { val a = n * Math.PI / 4; val cx = kotlin.math.cos(a).toFloat(); val cy = kotlin.math.sin(a).toFloat()
+            line(12f + 7f * cx, 12f + 7f * cy, 12f + 10f * cx, 12f + 10f * cy) } }
+        "clipclear" -> { line(4f, 7f, 20f, 7f); line(9f, 7f, 9f, 4f, 15f, 4f, 15f, 7f); line(6f, 7f, 7f, 21f, 17f, 21f, 18f, 7f) }
         "shift" -> {
           line(12f, 3f, 21f, 12f, 16.5f, 12f, 16.5f, 18f, 7.5f, 18f, 7.5f, 12f, 3f, 12f); q.close()
           if (shift > 0) p.style = Paint.Style.FILL_AND_STROKE
@@ -515,6 +572,7 @@ class Ime : InputMethodService() {
           if (!inGrid && e.getPointerId(i) != owner) return true // an earlier finger, already typed
           removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji)
           val k = down; down = null
+          if (k != null && page in PANELS) { flashId = k.id; flashAt = android.os.SystemClock.uptimeMillis() }
           if (tones.isNotEmpty()) {
             val chosen = tones[tone]; tones = emptyList(); inGrid = false
             velocity?.recycle(); velocity = null; typeEmoji(chosen)
