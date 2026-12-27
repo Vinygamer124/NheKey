@@ -9,11 +9,15 @@ class Word(val freq: Int, val next: List<String>, val bare: String)
 class Dict(private val ctx: Context) {
   private val COMMON = "tôi bạn anh em mình không được là có và của cho này đó đi làm gì thì mà rồi cũng như với ở ra vào lại đã đang sẽ rất nhé nha ạ ơi".split(" ").toSet()
   private val prefs = ctx.getSharedPreferences("habit", 0)
+  /** The word before the previous one, for two-word context. */
+  @Volatile var before = ""
+  private val contexts = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
   private val cache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Word>>()
   fun words(lang: String) = cache.computeIfAbsent(lang) {
     HashMap<String, Word>(40000).also { m ->
       GZIPInputStream(ctx.assets.open("$lang.bin")).bufferedReader().forEachLine {
         val p = it.split('\t')
+        if (' ' in p[0]) { contexts["$lang:${p[0]}"] = p[2].split(' '); return@forEachLine }
         val bare = if (p[0].all { c -> c.code < 128 }) p[0] else Telex.bare(p[0]) // plain words need no normalising
         m[p[0]] = Word(p[1].toInt(), p[2].split(' ').filter(String::isNotEmpty), bare)
       }
@@ -39,6 +43,11 @@ class Dict(private val ctx: Context) {
     val d = words(l); val w = shown.lowercase()
     if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 3) return null
     val own = d[w]?.freq ?: 0
+    if (l != "vi" && l != "en") { // put back missing accents: "tambien" -> "también"
+      val accented = d.entries.filter { it.value.bare == w && it.key != w }.maxByOrNull { it.value.freq }
+      if (accented != null && accented.value.freq >= maxOf(500, own * 20))
+        return if (shown[0].isUpperCase()) accented.key.replaceFirstChar(Char::uppercaseChar) else accented.key
+    }
     if (own >= 20) return null
     val next = d[prev.lowercase()]?.next ?: emptyList()
     var best: String? = null; var top = 0.0
@@ -72,16 +81,21 @@ class Dict(private val ctx: Context) {
     if (w !in words(l) && !plausible(l, w)) return
     prefs.edit().putInt("u:$l:$w", maxOf(0, count(l, w) + delta))
       .putInt("b:$l:${prev.lowercase()} $w", maxOf(0, habit(l, prev.lowercase(), w) + delta)).apply()
+    if (before.isNotEmpty() && prev.isNotEmpty() && delta > 0)
+      prefs.edit().putBoolean("t:$l:${before.lowercase()} ${prev.lowercase()} $w", true).apply()
     learned.remove(l)
   }
 
   fun suggest(l: String, prev: String, prefix: String): List<String> {
     val d = words(l); val p = prev.lowercase(); val q = prefix.lowercase()
-    val next = d[p]?.next ?: emptyList()
+    val two = "${before.lowercase()} $p"
+    val mineTwo = prefs.all.keys.filter { it.startsWith("t:$l:$two ") }.map { it.substringAfterLast(' ') }
+    // Two-word context (typed, then bundled) ranks ahead of the one-word list.
+    val next = (mineTwo + (contexts["$l:$two"] ?: emptyList()) + (d[p]?.next ?: emptyList())).distinct()
     val plain = Telex.bare(q) == q
     fun score(w: String): Double {
       val i = next.indexOf(w)
-      return ln(1.0 + (d[w]?.freq ?: 0)) + (if (i >= 0) 12 - i else 0) + 4 * habit(l, p, w) + count(l, w)
+      return ln(1.0 + (d[w]?.freq ?: 0)) + (if (i >= 0) maxOf(12 - i, 1) else 0) + 4 * habit(l, p, w) + count(l, w)
     }
     val pool = if (q.isEmpty()) next + mine(l).filter { habit(l, p, it) > 0 }
       else d.entries.filter { if (plain) it.value.bare.startsWith(q) else it.key.startsWith(q) }.map { it.key } +
@@ -139,3 +153,7 @@ object Keys {
     return at.filter { (k, p) -> k != c.lowercaseChar() && kotlin.math.abs(p.first - x) <= 1f && kotlin.math.abs(p.second - y) <= 1 }.keys.toList()
   }
 }
+
+/** Languages with a bundled dictionary (assets/<code>.bin), in globe-key order. */
+val LANGS = linkedMapOf("vi" to "Tiếng Việt", "en" to "English", "id" to "Indonesia",
+  "es" to "Español", "pt" to "Português", "fr" to "Français", "de" to "Deutsch")

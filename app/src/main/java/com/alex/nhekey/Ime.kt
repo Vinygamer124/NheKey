@@ -16,16 +16,18 @@ class Ime : InputMethodService() {
   private lateinit var board: Board
   private val prefs by lazy { getSharedPreferences("set", 0) }
   private var lang = "vi"; private var page = "abc"; private var shift = 0
-  private var raw = ""; private var prev = ""; private var last = ""; private var private = false
+  private var raw = ""; private var prev = ""
+    set(v) { dict.before = if (v.isEmpty()) "" else field; field = v }
+   private var last = ""; private var private = false
   private var autoSpace = false; private var glide = false; private var gap = false; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
 
   private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   @Volatile private var ticket = 0
   override fun onCreate() {
-    super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!!
-    val first = lang; val second = if (first == "vi") "en" else "vi"
-    worker.execute { dict.prefixes(first); dict.prefixes(second) } // the language in use loads first
+    super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!!.takeIf { it in LANGS } ?: "vi"
+    val first = lang
+    worker.execute { dict.prefixes(first) } // others load when first switched to
   }
   override fun onDestroy() { worker.shutdown(); super.onDestroy() }
   override fun onCreateInputView(): View = Board(this).also { board = it }
@@ -118,14 +120,17 @@ class Ime : InputMethodService() {
       if (id == "del") { // remove the whole swiped word
         raw = ""; ic.commitText("", 1); if (gap) ic.deleteSurroundingText(1, 0)
         glide = false; refresh(); return }
-      if (letter && lang == "en") { commit(); ic.commitText(" ", 1) }
+      if (letter && lang != "vi") { commit(); ic.commitText(" ", 1) }
     }
     val wasGlide = glide
     if (id != "shift") glide = false
     when (id) {
       "shift" -> shift = (shift + 1) % 3
       "123", "#+=", "abc", "emoji" -> { commit(); page = id }
-      "globe" -> { commit(); lang = if (lang == "vi") "en" else "vi"; prev = ""; prefs.edit().putString("lang", lang).apply() }
+      "globe" -> { commit()
+        val on = LANGS.keys.filter { it in prefs.getStringSet("langs", setOf("vi", "en"))!! }.ifEmpty { listOf("vi") }
+        lang = on[(on.indexOf(lang) + 1) % on.size]; prev = ""; prefs.edit().putString("lang", lang).apply()
+        val next = lang; worker.execute { dict.prefixes(next) } }
       "mic" -> getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList
         .firstOrNull { "voice" in it.id.lowercase() }?.let { switchInputMethod(it.id) }
       "del" -> if (raw.isNotEmpty()) { raw = if (lang == "vi" && !private) Telex.toRaw(shown().dropLast(1)) else raw.dropLast(1); ic.setComposingText(shown(), 1) } else {
@@ -154,7 +159,7 @@ class Ime : InputMethodService() {
     private val path = ArrayList<Pair<Float, Float>>()
     private var down: Key? = null; private var swiping = false
     private var tab = 1; private var scroll = 0f; private var startY = 0f; private var lastY = 0f
-    private var owner = -1; private var micFired = false; private var inGrid = false; private var scrolled = false
+    private var owner = -1; private var micArmed = false; private var inGrid = false; private var scrolled = false
     private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val h get() = prefs.getInt("height", 80) / 100f
@@ -256,7 +261,7 @@ class Ime : InputMethodService() {
         p.color = if (k == down) Color.GRAY else face; c.drawRoundRect(r, 9 * d, 9 * d, p)
         when (k.id) {
           "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
-          "space" -> text(if (lang == "vi") "Tiếng Việt" else "English", x, y, 14f, Color.GRAY)
+          "space" -> text(LANGS.getValue(lang), x, y, 14f, Color.GRAY)
           "," -> { c.save(); c.scale(.5f, .5f, x, r.top + 10 * d * h); icon(c, "emoji", x, r.top + 10 * d * h, ink); c.restore(); text(",", x, y + 3 * d * h, 20f) }
           "abc" -> text("ABC", x, y, 15f)
           "123" -> text("?123", x, y, 15f)
@@ -337,13 +342,13 @@ class Ime : InputMethodService() {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
           removeCallbacks(longComma); removeCallbacks(repeat)
           down?.let { if (it.id != "del") press(it.id) } // fast two-thumb typing
-          down = null; swiping = false; inGrid = false; micFired = false; path.clear(); path.add(x to y)
+          down = null; swiping = false; inGrid = false; micArmed = false; path.clear(); path.add(x to y)
           if (page == "emoji" && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
           } else if (page != "emoji" && y < 48 * d * h) {
             val paste = clip
-            if (x > width - 48 * d) { micFired = true; press("mic") }
+            if (x > width - 48 * d) { micArmed = true; owner = e.getPointerId(i) } // opens on release
             else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
               prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
@@ -357,9 +362,9 @@ class Ime : InputMethodService() {
           }
         }
         MotionEvent.ACTION_MOVE -> {
-          // Sliding onto the mic opens it, unless a word is being swiped from a letter.
-          if (!micFired && page != "emoji" && e.x > width - 56 * d && e.y < 48 * d * h && down?.id?.singleOrNull()?.isLetter() != true) {
-            micFired = true; removeCallbacks(repeat); removeCallbacks(longComma); down = null; press("mic") }
+          // A finger that travels is not a tap on the mic.
+          val at = e.findPointerIndex(owner)
+          if (micArmed && at >= 0 && kotlin.math.hypot(e.getX(at) - path[0].first, e.getY(at) - path[0].second) > 10 * d) micArmed = false
           val k = down
           if (inGrid) {
             velocity?.addMovement(e)
@@ -376,7 +381,9 @@ class Ime : InputMethodService() {
           if (!inGrid && e.getPointerId(i) != owner) return true // an earlier finger, already typed
           removeCallbacks(repeat); removeCallbacks(longComma)
           val k = down; down = null
-          if (inGrid) {
+          if (micArmed) {
+            micArmed = false; if (x > width - 48 * d && y < 48 * d * h) press("mic")
+          } else if (inGrid) {
             inGrid = false
             if (!scrolled) typeEmoji(x, y) else velocity?.let {
               it.computeCurrentVelocity(1000)
@@ -391,7 +398,7 @@ class Ime : InputMethodService() {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && k.id != "del") press(k.id)
         }
-        MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); removeCallbacks(longComma); down = null; swiping = false; inGrid = false }
+        MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); removeCallbacks(longComma); down = null; swiping = false; inGrid = false; micArmed = false }
       }
       invalidate(); return true
     }

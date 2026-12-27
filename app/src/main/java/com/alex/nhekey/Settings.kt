@@ -87,9 +87,21 @@ class Settings : AppCompatActivity() {
       toggle("Hàng phím số", "Hiện dãy 0–9 phía trên chữ cái", "numbers")
       toggle("Rung khi gõ", "Phản hồi nhẹ mỗi lần chạm phím", "vibrate")
     }
+    col.card("Ngôn ngữ") {
+      val on = prefs.getStringSet("langs", setOf("vi", "en"))!!.toMutableSet()
+      LANGS.forEach { (code, name) ->
+        addView(CheckBox(context).apply {
+          text = name; isChecked = code in on
+          setOnCheckedChangeListener { _, checked ->
+            if (checked) on.add(code) else on.remove(code)
+            prefs.edit().putStringSet("langs", HashSet(on)).apply() } }, LinearLayout.LayoutParams(-1, dp(48)))
+      }
+    }
     col.card("Bố cục bàn phím") {
-      layouts("Tiếng Việt", "vi", listOf("QWERTY", "AZERTY", "QWERTZ"))
-      layouts("Tiếng Anh", "en", listOf("QWERTY", "AZERTY", "QWERTZ", "Dvorak"))
+      LANGS.forEach { (code, name) ->
+        val base = listOf("QWERTY", "AZERTY", "QWERTZ")
+        layouts(name, code, if (code == "vi") base else base + "Dvorak")
+      }
     }
     col.card("Kích thước") {
       slider("Chiều cao", "height", 80, 65, 110, "%")
@@ -104,7 +116,7 @@ class Settings : AppCompatActivity() {
           .setPositiveButton("Xoá") { _, _ -> getSharedPreferences("habit", 0).edit().clear().apply() }.show() }
     }
     col.card("Nguồn từ điển") {
-      text("Tiếng Việt: Wikipedia tiếng Việt (vi.wikipedia.org)\nTiếng Anh: English Wikipedia (en.wikipedia.org)\nDữ liệu 01/12/2026, giấy phép CC BY-SA 4.0.", M.style.TextAppearance_Material3_BodySmall)
+      text("Từ điển: Wikipedia (CC BY-SA 4.0), OpenSubtitles (opensubtitles.org) qua OPUS, Tatoeba (CC BY 2.0 FR).", M.style.TextAppearance_Material3_BodySmall)
     }
     setContentView(ScrollView(this).apply { fitsSystemWindows = true; clipToPadding = false; addView(col) })
   }
