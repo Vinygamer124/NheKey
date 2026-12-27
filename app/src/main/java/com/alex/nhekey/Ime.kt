@@ -128,7 +128,7 @@ class Ime : InputMethodService() {
     private val path = ArrayList<Pair<Float, Float>>()
     private var down: Key? = null; private var swiping = false
     private var tab = 1; private var scroll = 0f; private var startY = 0f; private var lastY = 0f
-    private var inGrid = false; private var scrolled = false
+    private var micFired = false; private var inGrid = false; private var scrolled = false
     private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val h get() = prefs.getInt("height", 80) / 100f
@@ -288,13 +288,13 @@ class Ime : InputMethodService() {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
           removeCallbacks(longComma); removeCallbacks(repeat)
           down?.let { if (it.id != "del") press(it.id) } // fast two-thumb typing
-          down = null; swiping = false; inGrid = false; path.clear(); path.add(x to y)
+          down = null; swiping = false; inGrid = false; micFired = false; path.clear(); path.add(x to y)
           if (page == "emoji" && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
           } else if (page != "emoji" && y < 48 * d * h) {
             val paste = clip
-            if (x > width - 48 * d) press("mic")
+            if (x > width - 48 * d) { micFired = true; press("mic") }
             else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
               prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
@@ -306,6 +306,9 @@ class Ime : InputMethodService() {
           }
         }
         MotionEvent.ACTION_MOVE -> {
+          // Sliding onto the mic opens it, unless a word is being swiped from a letter.
+          if (!micFired && page != "emoji" && e.x > width - 56 * d && e.y < 48 * d * h && down?.id?.singleOrNull()?.isLetter() != true) {
+            micFired = true; removeCallbacks(repeat); removeCallbacks(longComma); down = null; press("mic") }
           val k = down
           if (inGrid) {
             velocity?.addMovement(e)

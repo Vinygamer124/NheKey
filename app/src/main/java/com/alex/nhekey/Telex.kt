@@ -10,13 +10,18 @@ object Telex {
     .replace(Regex("\\p{Mn}"), "").replace('đ', 'd').replace('Đ', 'D')
   private fun noTone(s: String) = Normalizer.normalize(Normalizer.normalize(s, Normalizer.Form.NFD)
     .filter { it !in TONES }, Normalizer.Form.NFC)
-  fun valid(w: String) = SYL.matches(noTone(w.lowercase()))
+  fun valid(w: String): Boolean {
+    val low = w.lowercase(); val plain = noTone(low)
+    val stop = plain.endsWith("c") || plain.endsWith("ch") || plain.endsWith("p") || plain.endsWith("t")
+    val badTone = Normalizer.normalize(low, Normalizer.Form.NFD).any { it == '\u0300' || it == '\u0309' || it == '\u0303' }
+    return SYL.matches(plain) && !(stop && badTone)
+  }
 
   private fun open(b: CharSequence, i: Int) = Regex("[iuy]*[^$VOWELS]*").matches(b.substring(i + 1))
 
   fun compose(raw: String): String {
     var b = StringBuilder(); var tone = -1; var off = false; var changed = false
-    var beforeW: String? = null; var prev = ' '
+    var beforeW: String? = null; var unhat = false; var prev = ' '
     for (k in raw) {
       val c = k.lowercaseChar(); val p = prev; prev = c
       if (off) { b.append(c); continue }
@@ -28,7 +33,7 @@ object Telex {
         if (tone == t) { tone = -1; off = true; b.append(c) } else { tone = t; changed = true }
       } else if (c == 'z' && tone >= 0) tone = -1
       else if (i >= 0 && open(b, i)) { b.setCharAt(i, "âêô"[m]); changed = true }
-      else if (j >= 0 && open(b, j)) { b.setCharAt(j, c); b.append(c); off = true }
+      else if (j >= 0 && open(b, j)) { b.setCharAt(j, c); b.append(c); off = true; unhat = true }
       else if (c == 'w') {
         val old = beforeW
         if (p == 'w' && old != null) { b = StringBuilder(old).append('w'); off = true; continue }
@@ -58,7 +63,7 @@ object Telex {
     }
     var out = Normalizer.normalize(b, Normalizer.Form.NFC)
     val foreign = out.any { it.code > 127 } && b.any { it in VOWELS } && !valid(out)
-    val split = off && Regex("[$VOWELS][^$VOWELS]+[$VOWELS]").containsMatchIn(out)
+    val split = unhat && Regex("[$VOWELS][^$VOWELS]+[$VOWELS]").containsMatchIn(out)
     if (changed && (foreign || split)) out = raw.lowercase()
     return when {
       raw.length > 1 && raw.all { it.isUpperCase() } -> out.uppercase()
