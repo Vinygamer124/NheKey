@@ -24,7 +24,7 @@ class Ime : InputMethodService() {
   @Volatile private var ticket = 0
   override fun onCreate() {
     super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!!
-    worker.execute { dict.words("vi"); dict.words("en") } // load before the first key press
+    worker.execute { dict.prefixes("vi"); dict.prefixes("en") } // load before the first key press
   }
   override fun onDestroy() { worker.shutdown(); super.onDestroy() }
   override fun onCreateInputView(): View = Board(this).also { board = it }
@@ -74,9 +74,16 @@ class Ime : InputMethodService() {
     }
     if (::board.isInitialized) board.invalidate()
   }
-  private fun commit() {
+  private var keep = false // the user undid a correction: leave this word alone
+  private fun commit(correct: Boolean = false) {
     if (raw.isEmpty()) return
-    val w = shown(); currentInputConnection.finishComposingText()
+    var w = shown()
+    if (correct && !private && !keep && !glide) {
+      dict.fix(lang, prev, raw, w) { if (lang == "vi") Telex.compose(it) else it }?.let {
+        w = it; currentInputConnection.setComposingText(w, 1) }
+    }
+    keep = false
+    currentInputConnection.finishComposingText()
     if (!private) dict.learn(lang, prev, w)
     last = w; lastRaw = raw; prev = w; raw = ""
   }
@@ -110,6 +117,7 @@ class Ime : InputMethodService() {
         glide = false; refresh(); return }
       if (letter && lang == "en") { commit(); ic.commitText(" ", 1) }
     }
+    val wasGlide = glide
     if (id != "shift") glide = false
     when (id) {
       "shift" -> shift = (shift + 1) % 3
@@ -122,10 +130,10 @@ class Ime : InputMethodService() {
         val word = last
         if (word.isNotEmpty() && ic.getTextBeforeCursor(word.length + 1, 0)?.toString() == "$word ") {
           if (!private) dict.learn(lang, "", word, -1)
-          ic.deleteSurroundingText(word.length + 1, 0); raw = lastRaw; ic.setComposingText(shown(), 1)
+          ic.deleteSurroundingText(word.length + 1, 0); raw = lastRaw; keep = shown() != word; ic.setComposingText(shown(), 1)
         } else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         last = "" }
-      "space" -> { commit(); ic.commitText(" ", 1) }
+      "space" -> { commit(correct = !wasGlide); ic.commitText(" ", 1) }
       "enter" -> { commit(); if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }
       else -> if (page == "abc" && id.length == 1 && id[0].isLetter()) {
         raw += if (shift > 0) id.uppercase() else id
@@ -169,17 +177,17 @@ class Ime : InputMethodService() {
 
     private fun layout() {
       val w = width / d; val out = ArrayList<Key>(); val n = numbers
-      fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 43f) =
+      fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 48f) =
         out.add(Key(id, RectF(x * d, y * d * h, (x + kw) * d, (y + kh) * d * h)))
-      fun row(s: String, y: Float, kw: Float, kh: Float = 43f) {
-        val x0 = (w - s.length * (kw + 6) + 6) / 2
-        s.forEachIndexed { i, ch -> add(ch.toString(), x0 + i * (kw + 6), y, kw, kh) }
+      fun row(s: String, y: Float, kw: Float, kh: Float = 48f) {
+        val x0 = (w - s.length * (kw + 4) + 4) / 2
+        s.forEachIndexed { i, ch -> add(ch.toString(), x0 + i * (kw + 4), y, kw, kh) }
       }
-      val u = (w - 66) / 10
+      val u = (w - 44) / 10
       fun bottom(first: String) {
-        val s = (w - 42) / 10; var x = 6f
+        val s = (w - 28) / 10; var x = 4f
         listOf(first to 1.4f, "," to 1f, "globe" to 1f, "space" to 4.2f, "." to 1f, "enter" to 1.4f)
-          .forEach { (id, m) -> add(id, x, 214f + n, s * m); x += s * m + 6 }
+          .forEach { (id, m) -> add(id, x, 214f + n, s * m); x += s * m + 4 }
       }
       when (page) {
         "pad" -> "1 2 3 4 5 6 7 8 9 + 0 del".split(" ").forEachIndexed { i, s ->
@@ -188,16 +196,16 @@ class Ime : InputMethodService() {
           add("abc", 6f, 218f + n, 52f); add("del", w - 58, 218f + n, 52f)
           Emoji.tabs.forEachIndexed { i, t -> add("tab$i:$t", 62 + i * (w - 124) / 10, 222f + n, (w - 124) / 10, 34f) } }
         "abc" -> {
-          if (n > 0) row("1234567890", 50f, u, 40f)
+          if (n > 0) row("1234567890", 50f, u, 42f)
           row("qwertyuiop", 52f + n, u); row("asdfghjkl", 106f + n, u); row("zxcvbnm", 160f + n, u)
-          add("shift", 6f, 160f + n, u * 1.3f); add("del", w - 6 - u * 1.3f, 160f + n, u * 1.3f); bottom("123") }
+          add("shift", 4f, 160f + n, u * 1.3f); add("del", w - 4 - u * 1.3f, 160f + n, u * 1.3f); bottom("123") }
         else -> {
           val ys = if (n > 0) listOf(50f, 52f + n, 106f + n, 160f + n) else listOf(52f, 106f, 160f)
           val rows = if (page == "123") listOf("1234567890", "@#₫_&-+()/", "*\"':;!?%=~")
             else listOf("1234567890", "[]{}<>^|\\•", "$€¥£°©®×÷§")
           val shown = if (n > 0) rows else rows.drop(if (page == "123") 0 else 1).take(2)
-          shown.forEachIndexed { i, r -> row(r, ys[i], u, if (n > 0 && i == 0) 40f else 43f) }
-          add(if (page == "123") "#+=" else "123", 6f, ys.last(), u * 1.3f); add("del", w - 6 - u * 1.3f, ys.last(), u * 1.3f)
+          shown.forEachIndexed { i, r -> row(r, ys[i], u, if (n > 0 && i == 0) 42f else 48f) }
+          add(if (page == "123") "#+=" else "123", 4f, ys.last(), u * 1.3f); add("del", w - 4 - u * 1.3f, ys.last(), u * 1.3f)
           row(if (page != "123") "«»“”±√" else if (n > 0) "…`–·¿¡" else "\"':;!?", ys.last(), u)
           bottom("abc") }
       }
@@ -293,6 +301,23 @@ class Ime : InputMethodService() {
       ?: keys.filter { y >= it.r.top - 5 * d * h && y <= it.r.bottom + 5 * d * h }
         .minByOrNull { maxOf(it.r.left - x, x - it.r.right, 0f) }
 
+    /** Near a key edge, pick the neighbour if only it can still form a word. */
+    private fun guess(k: Key, x: Float, y: Float): Key {
+      if (private || page != "abc" || k.id.length != 1 || !k.id[0].isLetter()) return k
+      if (kotlin.math.abs(x - k.r.centerX()) < k.r.width() * .25f && kotlin.math.abs(y - k.r.centerY()) < k.r.height() * .25f) return k
+      val starts = dict.prefixes(lang)
+      fun weight(c: String): Int {
+        val typed = raw + if (shift > 0) c.uppercase() else c
+        return starts[Telex.bare((if (lang == "vi") Telex.compose(typed) else typed).lowercase())] ?: 0
+      }
+      val own = weight(k.id)
+      val other = keys.filter { it.id.length == 1 && it.id[0].isLetter() && it != k }
+        .filter { kotlin.math.hypot(maxOf(it.r.left - x, x - it.r.right, 0f), maxOf(it.r.top - y, y - it.r.bottom, 0f)) < 8 * d }
+        .maxByOrNull { weight(it.id) } ?: return k
+      val w = weight(other.id)
+      return if (w >= 500 && w / 50 > own) other else k
+    }
+
     private fun typeEmoji(x: Float, y: Float) {
       val e = Emoji.list(tab, recent).getOrNull(((y - gridTop + scroll) / (46 * d * h)).toInt() * 8 + (x * 8 / width).toInt().coerceIn(0, 7)) ?: return
       commit(); currentInputConnection?.commitText(e, 1); prev = ""
@@ -316,7 +341,7 @@ class Ime : InputMethodService() {
               prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
           } else {
-            down = hit(x, y); owner = e.getPointerId(i)
+            down = hit(x, y)?.let { guess(it, x, y) }; owner = e.getPointerId(i)
             if (down != null && prefs.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (down?.id == "del") { press("del"); postDelayed(repeat, 400) }
             if (down?.id == ",") postDelayed(longComma, 350)

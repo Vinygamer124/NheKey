@@ -18,6 +18,36 @@ class Dict(private val ctx: Context) {
       }
     }
   }
+  private val starts = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
+  /** Highest frequency of any word beginning with this accent-free text. */
+  fun prefixes(l: String) = starts.computeIfAbsent(l) {
+    HashMap<String, Int>(80000).also { m ->
+      for (w in words(l).values) for (i in 1..w.bare.length) {
+        val k = w.bare.substring(0, i)
+        if (w.freq > (m[k] ?: 0)) m[k] = w.freq
+      }
+    }
+  }
+
+  /** A common word one neighbouring-key slip away from [raw], or null. */
+  fun fix(l: String, prev: String, raw: String, shown: String, compose: (String) -> String): String? {
+    val d = words(l); val w = shown.lowercase()
+    if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 3) return null
+    val own = d[w]?.freq ?: 0
+    if (own >= 20) return null
+    val next = d[prev.lowercase()]?.next ?: emptyList()
+    var best: String? = null; var top = 0.0
+    for (i in raw.indices) for (c in Keys.near(raw[i])) {
+      val typed = raw.substring(0, i) + (if (raw[i].isUpperCase()) c.uppercaseChar() else c) + raw.substring(i + 1)
+      val out = compose(typed); val key = out.lowercase()
+      val freq = d[key]?.freq ?: continue
+      if (freq < 500 || freq < own * 50) continue
+      val score = ln(freq.toDouble()) + (if (key in next) 4 else 0) + 2 * habit(l, prev.lowercase(), key)
+      if (score > top) { top = score; best = out }
+    }
+    return best
+  }
+
   private fun count(l: String, w: String) = prefs.getInt("u:$l:$w", 0)
   private fun habit(l: String, p: String, w: String) = prefs.getInt("b:$l:$p $w", 0)
   private val learned = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
@@ -85,5 +115,15 @@ class Dict(private val ctx: Context) {
         p[seg].first + (p[seg + 1].first - p[seg].first) * r to p[seg].second + (p[seg + 1].second - p[seg].second) * r
       }
     }
+  }
+}
+
+/** Which letters sit next to each other on the QWERTY layout. */
+object Keys {
+  private val at = listOf("qwertyuiop" to 0f, "asdfghjkl" to .5f, "zxcvbnm" to 1.5f)
+    .flatMapIndexed { row, (s, x) -> s.mapIndexed { i, c -> c to (x + i to row) } }.toMap()
+  fun near(c: Char): List<Char> {
+    val (x, y) = at[c.lowercaseChar()] ?: return emptyList()
+    return at.filter { (k, p) -> k != c.lowercaseChar() && kotlin.math.abs(p.first - x) <= 1f && kotlin.math.abs(p.second - y) <= 1 }.keys.toList()
   }
 }
