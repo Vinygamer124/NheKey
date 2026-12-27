@@ -19,7 +19,14 @@ class Ime : InputMethodService() {
   private var raw = ""; private var prev = ""; private var last = ""; private var private = false
   private var autoSpace = false; private var glide = false; private var gap = false; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
 
-  override fun onCreate() { super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!! }
+  private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  @Volatile private var ticket = 0
+  override fun onCreate() {
+    super.onCreate(); dict = Dict(this); lang = prefs.getString("lang", "vi")!!
+    worker.execute { dict.words("vi"); dict.words("en") } // load before the first key press
+  }
+  override fun onDestroy() { worker.shutdown(); super.onDestroy() }
   override fun onCreateInputView(): View = Board(this).also { board = it }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
@@ -56,7 +63,15 @@ class Ime : InputMethodService() {
 
   private fun shown() = if (lang == "vi" && !private) Telex.compose(raw) else raw
   private fun refresh() {
-    bar = if (private || page == "pad") emptyList() else dict.suggest(lang, prev, shown())
+    val id = ++ticket
+    if (private || page == "pad") bar = emptyList() else {
+      val l = lang; val p = prev; val q = shown()
+      worker.execute {
+        if (id != ticket) return@execute // a newer key press replaced this one
+        val result = dict.suggest(l, p, q)
+        main.post { if (id == ticket) { bar = result; if (::board.isInitialized) board.invalidate() } }
+      }
+    }
     if (::board.isInitialized) board.invalidate()
   }
   private fun commit() {
@@ -128,7 +143,7 @@ class Ime : InputMethodService() {
     private val path = ArrayList<Pair<Float, Float>>()
     private var down: Key? = null; private var swiping = false
     private var tab = 1; private var scroll = 0f; private var startY = 0f; private var lastY = 0f
-    private var micFired = false; private var inGrid = false; private var scrolled = false
+    private var owner = -1; private var micFired = false; private var inGrid = false; private var scrolled = false
     private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val h get() = prefs.getInt("height", 80) / 100f
@@ -274,7 +289,9 @@ class Ime : InputMethodService() {
       c.drawPath(q, p); c.restore(); p.style = Paint.Style.FILL
     }
 
-    private fun hit(x: Float, y: Float) = keys.firstOrNull { x >= it.r.left - 3 * d && x <= it.r.right + 3 * d && y >= it.r.top - 4 * d && y <= it.r.bottom + 4 * d }
+    private fun hit(x: Float, y: Float) = keys.firstOrNull { it.r.contains(x, y) }
+      ?: keys.filter { y >= it.r.top - 5 * d * h && y <= it.r.bottom + 5 * d * h }
+        .minByOrNull { maxOf(it.r.left - x, x - it.r.right, 0f) }
 
     private fun typeEmoji(x: Float, y: Float) {
       val e = Emoji.list(tab, recent).getOrNull(((y - gridTop + scroll) / (46 * d * h)).toInt() * 8 + (x * 8 / width).toInt().coerceIn(0, 7)) ?: return
@@ -299,7 +316,7 @@ class Ime : InputMethodService() {
               prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull((x * 3 / (width - 48 * d)).toInt())?.let(::pick)
           } else {
-            down = hit(x, y)
+            down = hit(x, y); owner = e.getPointerId(i)
             if (down != null && prefs.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (down?.id == "del") { press("del"); postDelayed(repeat, 400) }
             if (down?.id == ",") postDelayed(longComma, 350)
@@ -315,12 +332,14 @@ class Ime : InputMethodService() {
             if (kotlin.math.abs(e.y - startY) > 8 * d) scrolled = true
             if (scrolled) scroll = (scroll + lastY - e.y).coerceIn(0f, maxScroll())
             lastY = e.y
-          } else if (e.pointerCount == 1 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && prefs.getBoolean("swipe", true)) {
-            path.add(e.x to e.y)
-            if (!k.r.contains(e.x, e.y) && kotlin.math.hypot(e.x - path[0].first, e.y - path[0].second) > 40 * d) swiping = true
+          } else if (e.findPointerIndex(owner) >= 0 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && prefs.getBoolean("swipe", true)) {
+            val at = e.findPointerIndex(owner); val mx = e.getX(at); val my = e.getY(at)
+            path.add(mx to my)
+            if (!k.r.contains(mx, my) && kotlin.math.hypot(mx - path[0].first, my - path[0].second) > width * .13f) swiping = true
           }
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+          if (!inGrid && e.getPointerId(i) != owner) return true // an earlier finger, already typed
           removeCallbacks(repeat); removeCallbacks(longComma)
           val k = down; down = null
           if (inGrid) {
@@ -333,7 +352,7 @@ class Ime : InputMethodService() {
             swiping = false; commit()
             val at = keys.filter { it.id.length == 1 && it.id[0].isLetter() }.associate { it.id[0] to (it.r.centerX() to it.r.centerY()) }
             val found = dict.swipe(lang, prev, path, at, width / 10f)
-            if (found.isNotEmpty()) { glideWord(found[0]); bar = found }
+            if (found.isNotEmpty()) { glideWord(found[0]); ticket++; bar = found }
           } else if (k != null && k.id.startsWith("tab")) {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && k.id != "del") press(k.id)

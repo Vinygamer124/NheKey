@@ -9,8 +9,8 @@ class Word(val freq: Int, val next: List<String>, val bare: String)
 class Dict(private val ctx: Context) {
   private val COMMON = "tôi bạn anh em mình không được là có và của cho này đó đi làm gì thì mà rồi cũng như với ở ra vào lại đã đang sẽ rất nhé nha ạ ơi".split(" ").toSet()
   private val prefs = ctx.getSharedPreferences("habit", 0)
-  private val cache = HashMap<String, Map<String, Word>>()
-  fun words(lang: String) = cache.getOrPut(lang) {
+  private val cache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Word>>()
+  fun words(lang: String) = cache.computeIfAbsent(lang) {
     HashMap<String, Word>(40000).also { m ->
       GZIPInputStream(ctx.assets.open("$lang.bin")).bufferedReader().forEachLine {
         val p = it.split('\t')
@@ -20,8 +20,10 @@ class Dict(private val ctx: Context) {
   }
   private fun count(l: String, w: String) = prefs.getInt("u:$l:$w", 0)
   private fun habit(l: String, p: String, w: String) = prefs.getInt("b:$l:$p $w", 0)
-  private fun mine(l: String) = prefs.all.keys.filter { it.startsWith("u:$l:") }
-    .map { it.substring(3 + l.length) }.filter { count(l, it) >= 3 }
+  private val learned = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+  private fun mine(l: String) = learned.computeIfAbsent(l) {
+    prefs.all.keys.filter { it.startsWith("u:$l:") }.map { it.substring(3 + l.length) }.filter { count(l, it) >= 3 }
+  }
 
   /** Judge an unknown token: only plausible words are ever counted. */
   private fun plausible(l: String, w: String) = w.length in 2..15 && w.all(Char::isLetter) &&
@@ -34,6 +36,7 @@ class Dict(private val ctx: Context) {
     if (w !in words(l) && !plausible(l, w)) return
     prefs.edit().putInt("u:$l:$w", maxOf(0, count(l, w) + delta))
       .putInt("b:$l:${prev.lowercase()} $w", maxOf(0, habit(l, prev.lowercase(), w) + delta)).apply()
+    learned.remove(l)
   }
 
   fun suggest(l: String, prev: String, prefix: String): List<String> {
@@ -47,7 +50,14 @@ class Dict(private val ctx: Context) {
     val pool = if (q.isEmpty()) next + mine(l).filter { habit(l, p, it) > 0 }
       else d.entries.filter { if (plain) it.value.bare.startsWith(q) else it.key.startsWith(q) }.map { it.key } +
         mine(l).filter { Telex.bare(it).startsWith(Telex.bare(q)) }
-    return pool.distinct().sortedByDescending(::score).take(3)
+    val best = ArrayList<Pair<String, Double>>(4)
+    for (w in pool.toHashSet()) {
+      val v = score(w)
+      if (best.size == 3 && v <= best[2].second) continue
+      var i = 0; while (i < best.size && best[i].second >= v) i++
+      best.add(i, w to v); if (best.size > 3) best.removeAt(3)
+    }
+    return best.map { it.first }
   }
 
   /** Swipe decoding: compare the finger path with each word's ideal key path. */
