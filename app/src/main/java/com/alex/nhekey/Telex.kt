@@ -7,8 +7,13 @@ object Telex {
   private const val VOWELS = "aăâeêioôơuưy"
   private val SYL = Regex("(|b|c|ch|d|đ|g|gh|gi|h|k|kh|l|m|n|ng|ngh|nh|p|ph|qu|r|s|t|th|tr|v|x)[$VOWELS]{1,3}(|c|ch|m|n|ng|nh|p|t)")
   private val MARKS = Regex("\\p{Mn}")
-  fun bare(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
+  // Cyrillic й and ї are letters of their own, so only the long-press variants are folded.
+  // Hebrew, Arabic, Indic and Thai text is kept whole: stripping marks would break words.
+  fun bare(s: String) = if (s.any { it in '\u0590'..'\u0E7F' || it >= '\u1100' }) s
+    else if (s.any { it in '\u0400'..'\u04FF' }) s.replace('ё', 'е').replace('ґ', 'г').replace('ѝ', 'и')
+    else Normalizer.normalize(s, Normalizer.Form.NFD)
     .replace(MARKS, "").replace('đ', 'd').replace('Đ', 'D').replace('ı', 'i').replace('ł', 'l').replace('Ł', 'L')
+    .replace('ø', 'o').replace('æ', 'a').replace('ð', 'd').replace('þ', 't')
   private fun noTone(s: String) = Normalizer.normalize(Normalizer.normalize(s, Normalizer.Form.NFD)
     .filter { it !in TONES }, Normalizer.Form.NFC)
   fun valid(w: String): Boolean {

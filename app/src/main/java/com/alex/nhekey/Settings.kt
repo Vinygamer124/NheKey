@@ -37,9 +37,9 @@ class Settings : AppCompatActivity() {
     (if (outlined) MaterialButton(context, null, M.attr.materialButtonOutlinedStyle) else MaterialButton(context)).also {
       it.text = t; it.setOnClickListener { run() }; addView(it, LinearLayout.LayoutParams(-1, -2)) }
 
-  private fun LinearLayout.toggle(t: Int, key: String) = MaterialSwitch(context).also {
+  private fun LinearLayout.toggle(t: Int, key: String, def: Boolean = true) = MaterialSwitch(context).also {
     it.setText(t); it.setTextAppearance(M.style.TextAppearance_Material3_BodyLarge)
-    it.isChecked = prefs.getBoolean(key, true)
+    it.isChecked = prefs.getBoolean(key, def)
     it.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
     addView(it, LinearLayout.LayoutParams(-1, dp(52)))
   }
@@ -52,6 +52,32 @@ class Settings : AppCompatActivity() {
       addOnChangeListener { _, v, _ -> label.text = "$t: ${v.toInt()}$unit"; prefs.edit().putInt(key, v.toInt()).apply() } })
   }
 
+  private fun LinearLayout.choice(title: Int, key: String, names: List<String>) {
+    fun label() = "${getString(title)}  ·  ${names[prefs.getInt(key, 0).coerceIn(0, names.size - 1)]}"
+    lateinit var b: MaterialButton
+    b = button(label(), true) {
+      MaterialAlertDialogBuilder(this@Settings).setTitle(title)
+        .setSingleChoiceItems(names.toTypedArray(), prefs.getInt(key, 0)) { dialog, i ->
+          prefs.edit().putInt(key, i).apply(); b.text = label(); dialog.dismiss() }
+        .show()
+    }
+  }
+
+  private val background by lazy { java.io.File(filesDir, "background.jpg") }
+  private val pickImage = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+    if (uri == null) return@registerForActivityResult
+    runCatching {
+      fun open() = contentResolver.openInputStream(uri)!!
+      val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      open().use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+      var sample = 1
+      while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+      val picture = open().use { android.graphics.BitmapFactory.decodeStream(it, null,
+        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) }!!
+      background.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+  }
+
   /** One row per enabled language only; tap it to change that language's layout. */
   private fun showLanguages(list: LinearLayout, vietnamese: View) {
     val on = enabledLangs(this)
@@ -59,9 +85,9 @@ class Settings : AppCompatActivity() {
     list.removeAllViews()
     on.forEach { code ->
       val name = LANGS.getValue(code)
-      val chosen = prefs.getString("layout_$code", "QWERTY")
+      val chosen = Keys.chosen(code, prefs.getString("layout_$code", null))
       list.button("$name  ·  $chosen", true) {
-        val names = Keys.layouts.keys.filter { code != "vi" || it != "Dvorak" }.toTypedArray()
+        val names = Keys.of(code).keys.toTypedArray()
         MaterialAlertDialogBuilder(this).setTitle(getString(R.string.layout, name))
           .setSingleChoiceItems(names, names.indexOf(chosen)) { dialog, i ->
             prefs.edit().putString("layout_$code", names[i]).apply(); dialog.dismiss(); showLanguages(list, vietnamese) }
@@ -113,6 +139,18 @@ class Settings : AppCompatActivity() {
       toggle(R.string.numbers, "numbers")
       toggle(R.string.vibrate, "vibrate")
       addView(vietnamese)
+    }
+    col.card(getString(R.string.appearance)) {
+      choice(R.string.theme, "theme", listOf(R.string.theme_system, R.string.theme_light, R.string.theme_dark, R.string.theme_black).map(::getString))
+      choice(R.string.accent, "accent", listOf(R.string.blue, R.string.green, R.string.purple, R.string.orange, R.string.pink).map(::getString))
+      toggle(R.string.borders, "borders")
+      button(getString(R.string.pick_image)) { pickImage.launch("image/*") }
+      button(getString(R.string.remove_image), true) { background.delete() }
+    }
+    col.card(getString(R.string.arrangement)) {
+      choice(R.string.one_hand, "onehand", listOf(R.string.off, R.string.left, R.string.right).map(::getString))
+      toggle(R.string.split, "split", false)
+      text(getString(R.string.pad_hint), M.style.TextAppearance_Material3_BodySmall, .7f)
     }
     col.card(getString(R.string.size)) {
       slider(getString(R.string.height), "height", 80, 65, 110, "%")

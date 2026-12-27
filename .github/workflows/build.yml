@@ -18,6 +18,16 @@ jobs:
         run: |
           test -n "$KEY" || { echo "Missing secret KEYSTORE_BASE64"; exit 1; }
           echo "$KEY" | base64 -d > nhekey.p12
+      - name: Compress dictionaries (xz -9)
+        run: |
+          for f in dict/*.bin; do
+            out=app/src/main/assets/$(basename "$f" .bin).xz
+            # -9, with a 4 MiB dictionary (larger than any file) so phones do not need 64 MiB to unpack
+            xz -c -T1 --lzma2=preset=9,dict=4MiB "$f" > "$out"
+          done
+          du -ch app/src/main/assets/*.xz | tail -1
+      - name: Build Chinese and Japanese tables
+        run: python3 tools/cjk.py
       - run: gradle :app:assembleRelease
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

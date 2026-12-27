@@ -22,8 +22,42 @@ private val ARROWS = setOf("s:left", "s:right", "s:up", "s:down")
 private fun repeats(id: String) = id == "del" || id in ARROWS
 private const val IMAGE = '\u0002' // marks a history entry that is a saved image file
 private const val MAX_CLIPS = 20
+/** Keys drawn as one ligature glyph that type two letters. */
+private val LIGATURES = mapOf("ﻻ" to "لا", "ﻷ" to "لأ", "ﻹ" to "لإ", "ﻵ" to "لآ")
+/** Long-press on the number row gives the native digit. */
+private fun digits(native: String) = native.indices.associate { '0' + it to native[it].toString() }
 /** Long-press letters per language, most common first. */
 private val ACCENTS = mapOf(
+  "ru" to mapOf('е' to "ё", 'ь' to "ъ"),
+  "uk" to mapOf('г' to "ґ", 'ь' to "ʼ"),
+  "bg" to mapOf('и' to "ѝ"),
+  "el" to mapOf('α' to "ά", 'ε' to "έ", 'η' to "ή", 'ι' to "ίϊΐ", 'ο' to "ό", 'υ' to "ύϋΰ", 'ω' to "ώ"),
+  "ar" to digits("٠١٢٣٤٥٦٧٨٩") + mapOf('ا' to "أإآٱ", 'ل' to "ﻷﻹﻵ", 'ي' to "ىئ", 'ه' to "ة", 'و' to "ؤ", 'ب' to "پ", 'ج' to "چ", 'ف' to "ڤ", 'ك' to "گ", 'ز' to "ژ", 'د' to "ذ"),
+  "fa" to digits("۰۱۲۳۴۵۶۷۸۹") + mapOf('ا' to "آأإ", 'ی' to "ئ", 'ه' to "ةۀ", 'و' to "ؤ", 'ک' to "ك", 'ز' to "ژ", 'ت' to "ة"),
+  "ur" to digits("۰۱۲۳۴۵۶۷۸۹") + mapOf('ر' to "ڑ", 'ت' to "ٹۃ", 'د' to "ڈذ", 'ہ' to "ۂ", 'س' to "صث", 'ز' to "ذژضظ", 'ک' to "خ", 'گ' to "غ", 'ج' to "حخ", 'ا' to "آأ", 'و' to "ؤ", 'ی' to "ئ", 'ن' to "ں", 'ے' to "ۓ"),
+  "hi" to digits("०१२३४५६७८९") + mapOf('ो' to "ॉ", 'े' to "ॅ", 'ओ' to "ऑ", 'ए' to "ऍ"),
+  "bn" to digits("০১২৩৪৫৬৭৮৯") + mapOf('ঢ' to "\u09DD", 'ত' to "ৎ"),
+  "ta" to digits("௦௧௨௩௪௫௬௭௮௯"),
+  "th" to digits("๐๑๒๓๔๕๖๗๘๙"),
+  "he" to mapOf('כ' to "ך", 'מ' to "ם", 'נ' to "ן", 'פ' to "ף", 'צ' to "ץ", 'ג' to "׳", 'ד' to "״"),
+  "af" to mapOf('e' to "êëé", 'i' to "îïí", 'o' to "ôöó", 'u' to "ûüú", 'a' to "áâ"),
+  "ca" to mapOf('a' to "à", 'c' to "ç", 'e' to "èé", 'i' to "íï", 'o' to "òó", 'u' to "úü", 'l' to "·"),
+  "cs" to mapOf('a' to "á", 'c' to "č", 'd' to "ď", 'e' to "éě", 'i' to "í", 'n' to "ň", 'o' to "ó", 'r' to "ř", 's' to "š", 't' to "ť", 'u' to "úů", 'y' to "ý", 'z' to "ž"),
+  "da" to mapOf('a' to "åæ", 'o' to "ø", 'e' to "é"),
+  "et" to mapOf('a' to "ä", 'o' to "öõ", 'u' to "ü", 's' to "š", 'z' to "ž"),
+  "fi" to mapOf('a' to "äå", 'o' to "ö"),
+  "hr" to mapOf('c' to "čć", 'd' to "đ", 's' to "š", 'z' to "ž"),
+  "hu" to mapOf('a' to "á", 'e' to "é", 'i' to "í", 'o' to "óöő", 'u' to "úüű"),
+  "is" to mapOf('a' to "áæ", 'd' to "ð", 'e' to "é", 'i' to "í", 'o' to "óö", 't' to "þ", 'u' to "ú", 'y' to "ý"),
+  "lt" to mapOf('a' to "ą", 'c' to "č", 'e' to "ėę", 'i' to "į", 's' to "š", 'u' to "ūų", 'z' to "ž"),
+  "lv" to mapOf('a' to "ā", 'c' to "č", 'e' to "ē", 'g' to "ģ", 'i' to "ī", 'k' to "ķ", 'l' to "ļ", 'n' to "ņ", 's' to "š", 'u' to "ū", 'z' to "ž"),
+  "ms" to mapOf('e' to "é"),
+  "no" to mapOf('a' to "åæ", 'o' to "ø", 'e' to "é"),
+  "ro" to mapOf('a' to "ăâ", 'i' to "î", 's' to "ș", 't' to "ț"),
+  "sk" to mapOf('a' to "áä", 'c' to "č", 'd' to "ď", 'e' to "é", 'i' to "í", 'l' to "ľĺ", 'n' to "ň", 'o' to "óô", 'r' to "ŕ", 's' to "š", 't' to "ť", 'u' to "ú", 'y' to "ý", 'z' to "ž"),
+  "sl" to mapOf('c' to "č", 's' to "š", 'z' to "ž"),
+  "sq" to mapOf('c' to "ç", 'e' to "ë"),
+  "sv" to mapOf('a' to "åä", 'o' to "ö", 'e' to "é"),
   "fr" to mapOf('a' to "àâæ", 'c' to "ç", 'e' to "éèêë", 'i' to "îï", 'o' to "ôœ", 'u' to "ùûü", 'y' to "ÿ"),
   "de" to mapOf('a' to "ä", 'o' to "ö", 'u' to "ü", 's' to "ß"),
   "es" to mapOf('a' to "á", 'e' to "é", 'i' to "í", 'n' to "ñ", 'o' to "ó", 'u' to "úü"),
@@ -123,7 +157,7 @@ class Ime : InputMethodService() {
   override fun onCreateInputView(): View = Board(this).also { board = it }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
-    raw = ""; prev = ""; last = ""; glide = false
+    raw = ""; prev = ""; last = ""; glide = false; ink.clear(); cands = emptyList()
     Telex.wToU = prefs.getBoolean("wu", true)
     val now = currentLang() // the enabled set may have changed in Settings
     if (now != lang) { lang = now; worker.execute { dict.prefixes(now) } }
@@ -143,19 +177,20 @@ class Ime : InputMethodService() {
     clip = if (secret || stale || isImage) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
     if (!secret && at != 0L) remember()
     tintNavigationBar()
-    if (::board.isInitialized) board.requestLayout()
+    if (::board.isInitialized) { board.loadBackground(); board.requestLayout() }
     refresh()
   }
   /** Follow the field's capitalisation rules. Caps lock (2) is left alone. */
   private fun autoCaps() {
     if (shift == 2) return
+    if (lang in CASELESS) { shift = 0; return } // no automatic capitals in these scripts
     val type = currentInputEditorInfo?.inputType ?: return
     shift = if (type != InputType.TYPE_NULL && (currentInputConnection?.getCursorCapsMode(type) ?: 0) != 0) 1 else 0
   }
   private fun tintNavigationBar() {
     val w = window.window ?: return
-    val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    w.navigationBarColor = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
+    val dark = Look.dark(this, prefs)
+    w.navigationBarColor = Look.board(this, prefs)
     if (Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
     if (Build.VERSION.SDK_INT >= 30) {
       val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -168,11 +203,67 @@ class Ime : InputMethodService() {
     if (raw.isNotEmpty() && ce >= 0 && (s != ce || e != ce)) { raw = ""; currentInputConnection?.finishComposingText(); refresh() }
   }
 
-  private fun letters() = Keys.rows(prefs.getString("layout_$lang", "QWERTY"))
+  private fun layered() = Keys.shifted(lang, prefs.getString("layout_$lang", null))
+  private fun letters() = (if (shift > 0) layered() else null) ?: Keys.rows(lang, prefs.getString("layout_$lang", null))
 
-  private fun shown() = if (lang == "vi" && !private) Telex.compose(raw) else raw
+  private fun layoutName() = Keys.chosen(lang, prefs.getString("layout_$lang", null))
+  /** Korean composes everywhere; Japanese and Chinese type the bare keys in password, email and URL fields. */
+  private fun cjk() = lang in Cjk.LANGS && (lang == "ko" || !private)
+  private fun handwriting() = lang in Cjk.LANGS && layoutName() == "Handwriting"
+  private val ink = ArrayList<List<Pair<Float, Float>>>()
+  @Volatile private var cands = listOf<Cand>()
+  private var candPage = 0
+  private fun choose(c: Cand) {
+    val ic = currentInputConnection ?: return
+    ic.commitText(c.text, 1)
+    ink.clear(); raw = raw.drop(c.used); cands = emptyList(); candPage = 0
+    if (raw.isNotEmpty()) ic.setComposingText(shown(), 1)
+    refresh()
+  }
+  /** Keys that the CJK engines handle themselves. False lets the normal path run. */
+  private fun pressCjk(id: String): Boolean {
+    val ic = currentInputConnection ?: return false
+    val name = layoutName()
+    fun compose() { ic.setComposingText(shown(), 1); candPage = 0 }
+    when {
+      id == "del" && ink.isNotEmpty() -> ink.removeAt(ink.lastIndex)
+      id == "del" && raw.isNotEmpty() -> { raw = raw.dropLast(1).trimEnd('|'); compose() }
+      id == "space" && name == "천지인" && raw.isNotEmpty() && !raw.endsWith("|") -> raw += "|"
+      id == "space" && lang != "ko" && (raw.isNotEmpty() || ink.isNotEmpty()) -> {
+        val first = if (ink.isNotEmpty()) Cjk.recognise(this, ink) else Cjk.candidates(this, lang, name, raw)
+        if (first.isEmpty()) { commit(); ink.clear() } else { choose(first[0]); return true }
+      }
+      id == "゛" -> { raw = Cjk.vary(raw); compose() }
+      id.length == 1 && letters().any { id in it } -> {
+        raw += if (shift > 0) up(id[0], lang).toString() else id
+        if (shift == 1) shift = 0
+        compose()
+      }
+      else -> return false
+    }
+    refresh(); return true
+  }
+  private fun translit() = !private && Keys.chosen(lang, prefs.getString("layout_$lang", null)).endsWith("Transliteration")
+  private fun caseless() = lang in CASELESS && !translit()
+  private fun shown() = when {
+    cjk() -> Cjk.preedit(layoutName(), raw)
+    lang == "vi" && !private -> Telex.compose(raw)
+    translit() -> if (lang == "ur") Urdu.compose(raw) else Indic.compose(lang, raw)
+    lang == "ta" && Keys.chosen(lang, prefs.getString("layout_ta", null)) == "Tamil" -> Indic.tamilKeys(raw)
+    else -> raw }
   private fun refresh() {
     val id = ++ticket
+    if (lang in Cjk.LANGS) {
+      val l = lang; val name = layoutName(); val q = if (cjk()) raw else ""; val drawn = ink.toList()
+      bar = emptyList(); cands = emptyList()
+      worker.execute {
+        if (id != ticket) return@execute
+        val found = if (drawn.isNotEmpty()) Cjk.recognise(this, drawn) else Cjk.candidates(this, l, name, q)
+        main.post { if (id == ticket) { cands = found; if (::board.isInitialized) board.invalidate() } }
+      }
+      if (::board.isInitialized) board.invalidate()
+      return
+    }
     if (private || page == "pad") bar = emptyList() else {
       val l = lang; val p = prev; val q = shown()
       worker.execute {
@@ -186,6 +277,7 @@ class Ime : InputMethodService() {
   private var keep = false // the user undid a correction: leave this word alone
   private fun commit(correct: Boolean = false) {
     if (raw.isEmpty()) return
+    if (lang in Cjk.LANGS) { currentInputConnection.finishComposingText(); raw = ""; last = ""; cands = emptyList(); return }
     var w = shown()
     if (correct && !private && !keep && !glide) {
       dict.fix(lang, letters(), prev, raw, w) { if (lang == "vi") Telex.compose(it) else it }?.let {
@@ -219,7 +311,12 @@ class Ime : InputMethodService() {
     val ic = currentInputConnection ?: return
     if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
     autoSpace = false
-    val letter = page == "abc" && id.length == 1 && id[0].isLetter()
+    if (lang in Cjk.LANGS && page == "abc") {
+      if (cjk() && pressCjk(id)) return
+      if (id != "shift" && id != "del") ink.clear()
+    }
+    val letter = page == "abc" && id.length == 1 && isWordChar(id[0])
+    val joins = id == "\u200C" && raw.isNotEmpty() // the Persian half-space stays inside the word
     if (glide && raw.isNotEmpty()) {
       if (id == "del") { // remove the whole swiped word
         raw = ""; ic.commitText("", 1); if (gap) ic.deleteSurroundingText(1, 0)
@@ -243,11 +340,14 @@ class Ime : InputMethodService() {
         ic.performContextMenuAction(when (id) { "s:all" -> android.R.id.selectAll; "s:copy" -> android.R.id.copy
           "s:cut" -> android.R.id.cut; else -> android.R.id.paste }) }
       "clipclear" -> save(emptyList())
-      "123", "#+=", "abc", "emoji" -> { commit(); if (id == "emoji" && ::board.isInitialized) board.resetScroll(); page = id }
-      "globe" -> { commit()
+      "123", "#+=", "abc", "emoji", "pad" -> { commit(); if (id == "emoji" && ::board.isInitialized) board.resetScroll(); page = id }
+      "oh:swap" -> prefs.edit().putInt("onehand", if (prefs.getInt("onehand", 0) == 1) 2 else 1).apply()
+      "oh:off" -> prefs.edit().putInt("onehand", 0).apply()
+      "globe" -> { commit(); ink.clear(); cands = emptyList()
         val on = enabledLangs(this)
         lang = on[(on.indexOf(lang) + 1) % on.size]; prev = ""; prefs.edit().putString("lang", lang).apply()
-        val next = lang; worker.execute { dict.prefixes(next) } }
+        val next = lang; worker.execute { dict.prefixes(next) }
+        if (::board.isInitialized) board.requestLayout() } // four-row layouts may be taller
       "mic" -> getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList
         .firstOrNull { "voice" in it.id.lowercase() }?.let { switchInputMethod(it.id) }
       "del" -> if (raw.isNotEmpty()) { raw = if (lang == "vi" && !private) Telex.toRaw(shown().dropLast(1)) else raw.dropLast(1); ic.setComposingText(shown(), 1) } else {
@@ -260,10 +360,12 @@ class Ime : InputMethodService() {
         last = "" }
       "space" -> { commit(correct = !wasGlide); ic.commitText(" ", 1) }
       "enter" -> { commit(); if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }
-      else -> if (page == "abc" && id.length == 1 && id[0].isLetter()) {
-        raw += if (shift > 0) up(id[0], lang).toString() else id // keeps ß as one letter
+      else -> if (letter || joins) {
+        raw += LIGATURES[id] ?: if (shift > 0) up(id[0], lang).toString() else id // keeps ß as one letter
         ic.setComposingText(shown(), 1); if (shift == 1) shift = 0
-      } else { commit(); ic.commitText(id, 1); prev = "" }
+      } else { commit()
+        val native = !private && (page == "abc" || page == "123" && (id == "?" || id == ";"))
+        ic.commitText(LIGATURES[id] ?: if (native) punct(lang, id) else id, 1); prev = "" }
     }
     if (id != "shift") autoCaps()
     refresh()
@@ -279,11 +381,21 @@ class Ime : InputMethodService() {
     private var tab = 1; private var scroll = 0f; private var startY = 0f; private var lastY = 0f
     private var owner = -1; private var micArmed = false; private var inGrid = false; private var scrolled = false
     private val scroller = OverScroller(c); private var velocity: VelocityTracker? = null
-    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val dark get() = Look.dark(context, prefs)
+    private var wallpaper: Bitmap? = null; private var wallpaperAt = -1L
+    fun loadBackground() {
+      val file = File(filesDir, "background.jpg")
+      val at = if (file.exists()) file.lastModified() else 0L
+      if (at != wallpaperAt) { wallpaperAt = at; wallpaper = if (at == 0L) null else BitmapFactory.decodeFile(file.path) }
+      invalidate()
+    }
+    init { loadBackground() }
+    private val longPad = Runnable { down = null; press("pad"); invalidate() }
     private val h get() = prefs.getInt("height", 80) / 100f
     private val fs get() = prefs.getInt("font", 100) / 100f
     private val lift get() = prefs.getInt("lift", 0) * d
-    private val numbers get() = if (prefs.getBoolean("numbers", true)) 46 else 0
+    // Four-row layouts use the number row's space, so it is always there for them.
+    private val numbers get() = if (letters().size == 4 || prefs.getBoolean("numbers", true)) 46 else 0
     private var repeatId = "del"
     private val repeat = object : Runnable { override fun run() { press(repeatId); postDelayed(this, 60) } }
     private val thumbs = HashMap<String, Bitmap?>()
@@ -319,6 +431,9 @@ class Ime : InputMethodService() {
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate()
       }
     }
+    private var writing = false
+    private fun inPad(x: Float, y: Float) = page == "abc" && handwriting() && x < keys.firstOrNull { it.id == "del" }?.r?.left ?: 0f &&
+      y > (52 + numbers) * d * h && y < (210 + numbers) * d * h
     private var shownPage = "abc"; private var anim = 1f; private var fromPanel = false
     private var flashId = ""; private var flashAt = 0L
     private val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
@@ -334,6 +449,11 @@ class Ime : InputMethodService() {
       c.drawLine(x + mix(4f, 5f), y + mix(12f, 12f), x + mix(20f, 20f), y + mix(12f, 12f), p)
       c.drawLine(x + mix(4f, 5f), y + mix(17f, 12f), x + mix(20f, 12f), y + mix(17f, 19f), p)
     }
+    /** A lone vowel sign is shown on a dotted circle. */
+    private val groups = mapOf("ㄱ" to "ㄱㅋ", "ㄴ" to "ㄴㄹ", "ㄷ" to "ㄷㅌ", "ㅂ" to "ㅂㅍ", "ㅅ" to "ㅅㅎ", "ㅈ" to "ㅈㅊ", "ㅇ" to "ㅇㅁ")
+    private fun label(s: String) = if (lang == "ko" && layoutName() == "천지인" && s in groups) groups.getValue(s)
+      else if (lang == "zh-hant" && layoutName() == "Cangjie" && s.length == 1 && s[0] in 'a'..'z') Cjk.preedit("Cangjie", s)
+      else if (s.length == 1 && !s[0].isLetter() && isWordChar(s[0])) "◌$s" else s
     private fun cased(ch: Char) = (if (shift > 0) up(ch, lang) else ch).toString()
     private val recent get() = prefs.getString("recent", "")!!.split(' ').filter { it.isNotEmpty() }
     private val gridTop get() = 44 * d * h
@@ -353,7 +473,10 @@ class Ime : InputMethodService() {
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
     private fun layout() {
-      val w = width / d; val out = ArrayList<Key>(); val n = numbers
+      val full = width / d; val out = ArrayList<Key>(); val n = numbers
+      val typing = page !in PANELS && page != "emoji"
+      val side = if (typing) prefs.getInt("onehand", 0) else 0 // 1 = left hand, 2 = right hand
+      val w = if (side != 0) full * .82f else full
       fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 48f) =
         out.add(Key(id, RectF(x * d, y * d * h, (x + kw) * d, (y + kh) * d * h)))
       fun row(s: String, y: Float, kw: Float, kh: Float = 48f) {
@@ -367,8 +490,14 @@ class Ime : InputMethodService() {
           .forEach { (id, m) -> add(id, x, 214f + n, s * m); x += s * m + 4 }
       }
       when (page) {
-        "pad" -> "1 2 3 4 5 6 7 8 9 + 0 del".split(" ").forEachIndexed { i, s ->
-          add(s, 4 + i % 3 * (w - 2) / 3, 52f + i / 3 * (52 + n / 4f), (w - 2) / 3 - 6, 46f) }
+        "pad" -> {
+          val c = (w - 24) / 4.4f; val step = 52 + n / 4f
+          fun cell(id: String, x: Float, row: Int, kw: Float) = add(id, x, 52f + row * step, kw, step - 6)
+          listOf("+", "-", "*", "/").forEachIndexed { r, s -> cell(s, 4f, r, c * .7f) }
+          listOf("123", "456", "789").forEachIndexed { r, digits ->
+            digits.forEachIndexed { i, ch -> cell(ch.toString(), 8 + c * .7f + i * (c * 1.0f + 4), r, c) } }
+          listOf("abc", "0", "#").forEachIndexed { i, s -> cell(s, 8 + c * .7f + i * (c + 4), 3, c) }
+          listOf("del", "space", ".", "enter").forEachIndexed { r, s -> cell(s, 20 + c * 3.7f, r, w - 24 - c * 3.7f) } }
         "emoji" -> {
           add("abc", 6f, 218f + n, 52f); add("del", w - 58, 218f + n, 52f)
           Emoji.tabs.forEachIndexed { i, t -> add("tab$i:$t", 62 + i * (w - 124) / 10, 222f + n, (w - 124) / 10, 34f) } }
@@ -382,13 +511,20 @@ class Ime : InputMethodService() {
           cell("s:all", 3, 0); cell("s:copy", 3, 1); cell("s:paste", 3, 2); cell("del", 3, 3) }
         "clips" -> add("clipclear", w / 2 - 120, 230f + n, 240f, 32f)
         "abc" -> {
-          if (n > 0) row("1234567890", 50f, u, 42f)
-          val (top, mid, low) = letters()
-          row(top, 52f + n, u); row(mid, 106f + n, u)
+          val rows = letters()
+          val (top, mid, low) = rows.takeLast(3)
+          // Rows with 11 or 12 letters get narrower keys so they fit the screen.
+          // 천지인 and Stroke have few keys, so theirs are wide.
+          val wide = lang in Cjk.LANGS && (layoutName() == "천지인" || layoutName() == "Stroke")
+          fun fit(s: String) = if (wide) (w - 2 * u * 1.3f - 24) / 4.4f else minOf(u, (w - 8 - 4 * (s.length - 1)) / maxOf(1, s.length))
+          if (handwriting()) { add("del", w - 54, 52f + n, 50f, 156f); bottom("123") } else {
+          if (rows.size == 4) row(rows[0], 50f, fit(rows[0]), 42f) else if (n > 0) row("1234567890", 50f, u, 42f)
+          row(top, 52f + n, fit(top)); row(mid, 106f + n, fit(mid))
           // A long third row (Dvorak) gets narrower keys so it clears shift and delete.
-          val side = if (low.length > 7) u * 1.1f else u * 1.3f
-          row(low, 160f + n, minOf(u, (w - 2 * side - 16 - 4 * (low.length - 1)) / low.length))
-          add("shift", 4f, 160f + n, side); add("del", w - 4 - side, 160f + n, side); bottom("123") }
+          val edge = if (low.length > 7) u * 1.1f else u * 1.3f
+          row(low, 160f + n, if (wide) fit(low) else minOf(u, (w - 2 * edge - 16 - 4 * (low.length - 1)) / maxOf(1, low.length)))
+          if (!caseless() || layered() != null) add("shift", 4f, 160f + n, edge)
+          add("del", w - 4 - edge, 160f + n, edge); bottom("123") } }
         else -> {
           val ys = if (n > 0) listOf(50f, 52f + n, 106f + n, 160f + n) else listOf(52f, 106f, 160f)
           val rows = if (page == "123") listOf("1234567890", "@#₫_&-+()/", "*\"':;!?%=~")
@@ -398,6 +534,24 @@ class Ime : InputMethodService() {
           add(if (page == "123") "#+=" else "123", 4f, ys.last(), u * 1.3f); add("del", w - 4 - u * 1.3f, ys.last(), u * 1.3f)
           row(if (page != "123") "«»“”±√" else if (n > 0) "…`–·¿¡" else "\"':;!?", ys.last(), u)
           bottom("abc") }
+      }
+      // Split: squeeze each half and open a gap in the middle. Space is cut in two.
+      if (typing && page != "pad" && side == 0 && prefs.getBoolean("split", false)) {
+        val gap = width * .16f; val scale = (width - gap) / width; val middle = width / 2f
+        val halves = ArrayList<Key>()
+        for (k in out) {
+          val r = k.r
+          fun put(a: Float, b: Float, shift: Float) = halves.add(Key(k.id, RectF(a * scale + shift, r.top, b * scale + shift, r.bottom)))
+          if (k.id == "space") { put(r.left, middle - 2 * d, 0f); put(middle + 2 * d, r.right, gap) }
+          else put(r.left, r.right, if (r.centerX() > middle + d) gap else 0f)
+        }
+        keys = halves; return
+      }
+      if (side != 0) {
+        val strip = full - w
+        if (side == 2) out.forEach { it.r.offset(strip * d, 0f) }
+        val x = if (side == 1) w + 4 else 4f
+        add("oh:swap", x, 80f, strip - 8, 56f); add("oh:off", x, 150f, strip - 8, 56f)
       }
       keys = out
     }
@@ -412,10 +566,21 @@ class Ime : InputMethodService() {
       }
       val strings = Strings.of(lang)
       val morph = if (page in PANELS) (if (fromPanel) 1f else anim) else (if (fromPanel) 1f - anim else 0f)
-      val face = Color.parseColor(if (dark) "#525255" else "#FFFFFF")
+      val picture = wallpaper
+      // Over a picture the keys are see-through so the picture shows.
+      val face = Look.face(context, prefs).let { if (picture == null) it else (it and 0x00FFFFFF) or (0xB0 shl 24) }
+      val accent = Look.accent(prefs); val borders = prefs.getBoolean("borders", true)
       val ink = if (dark) Color.WHITE else Color.BLACK
-      p.color = Color.parseColor(if (dark) "#2B2B2D" else "#D1D3D9")
+      p.color = Look.board(context, prefs)
       c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
+      if (picture != null) { // centre-crop, clipped to the rounded top
+        val scale = maxOf(width.toFloat() / picture.width, height.toFloat() / picture.height)
+        val bw = picture.width * scale; val bh = picture.height * scale
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, Path.Direction.CW) })
+        c.drawBitmap(picture, null, RectF((width - bw) / 2, (height - bh) / 2, (width + bw) / 2, (height + bh) / 2), p)
+        p.color = if (dark) 0x66000000 else 0x40FFFFFF; c.drawPaint(p); c.restore()
+      }
       fun text(t: String, x: Float, y: Float, size: Float, color: Int = ink) {
         p.color = color; p.textSize = size * d * fs; c.drawText(t, x, y - (p.ascent() + p.descent()) / 2, p) }
       if (page == "emoji") {
@@ -449,7 +614,12 @@ class Ime : InputMethodService() {
       } else {
         menuButton(c, morph, ink)
         val paste = clip; val barWidth = width - 96 * d
-        if (paste != null && raw.isEmpty()) {
+        if (cands.isNotEmpty()) {
+          val from = if (candPage * 5 < cands.size) candPage * 5 else 0
+          cands.drop(from).take(5).forEachIndexed { i, t ->
+            text(t.text, 48 * d + barWidth * (i * 2 + 1) / 12, 25 * d * h, if (t.text.length > 3) 13f else 19f) }
+          if (cands.size > 5) text("›", 48 * d + barWidth * 11 / 12, 25 * d * h, 24f)
+        } else if (paste != null && raw.isEmpty() && this@Ime.ink.isEmpty()) {
           text(strings.paste, width / 2f, 15 * d * h, 15f)
           text(paste.replace('\n', ' ').take(28), width / 2f, 34 * d * h, 12f, Color.GRAY)
         } else bar.forEachIndexed { i, t ->
@@ -467,9 +637,11 @@ class Ime : InputMethodService() {
           c.save(); c.scale(.75f, .75f, x, y); icon(c, k.id.substringAfter(':'), x, y, if (active) 0xFF4C8DFF.toInt() else Color.GRAY); c.restore()
           continue
         }
-        p.color = if (k == down || (k.id == "s:mode" && selecting)) Color.GRAY else face; val shrink = if (page in PANELS && k == down) 2 * d else 0f
-        c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
-        if (flash > 0f && k.id == flashId) { p.color = Color.argb((flash * 110).toInt(), 0, 122, 255); c.drawRoundRect(r, 9 * d, 9 * d, p) }
+        val pressed = k == down || (k.id == "s:mode" && selecting)
+        p.color = if (pressed) Color.GRAY else if (k.id == "enter") accent else face
+        val shrink = if (page in PANELS && k == down) 2 * d else 0f
+        if (borders || pressed || page in PANELS || k.id == "enter" || k.id == "space") c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
+        if (flash > 0f && k.id == flashId) { p.color = (accent and 0x00FFFFFF) or ((flash * 110).toInt() shl 24); c.drawRoundRect(r, 9 * d, 9 * d, p) }
         /** Icon on the left, label in the middle. */
         fun wide(label: String) { icon(c, k.id, r.left + 30 * d, y, ink); text(label, x, y, 15f) }
         when (k.id) {
@@ -483,27 +655,36 @@ class Ime : InputMethodService() {
           "s:cut" -> text(strings.cut, x, y, 14f, if (hasSelection) ink else Color.GRAY)
           "s:paste" -> text(strings.paste, x, y, 14f)
           "s:left", "s:right", "s:up", "s:down", "s:home", "s:end" -> icon(c, k.id, x, y, ink)
-          "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
+          "globe", "shift", "del" -> icon(c, k.id, x, y, ink)
+          "enter" -> icon(c, k.id, x, y, Color.WHITE)
+          "oh:swap" -> icon(c, if (prefs.getInt("onehand", 0) == 1) "s:right" else "s:left", x, y, ink)
+          "oh:off" -> icon(c, "s:all", x, y, ink)
           "space" -> text(LANGS.getValue(lang), x, y, 14f, Color.GRAY)
-          "," -> { c.save(); c.scale(.5f, .5f, x, r.top + 10 * d * h); icon(c, "emoji", x, r.top + 10 * d * h, ink); c.restore(); text(",", x, y + 3 * d * h, 20f) }
+          "\u200C" -> text("¦", x, y, 22f)
+          "," -> { c.save(); c.scale(.5f, .5f, x, r.top + 10 * d * h); icon(c, "emoji", x, r.top + 10 * d * h, ink); c.restore(); text(punct(lang, ","), x, y + 3 * d * h, 20f) }
           "abc" -> text("ABC", x, y, 15f)
           "123" -> text("?123", x, y, 15f)
           "#+=" -> text("#+=", x, y, 15f)
-          else -> text(if (page == "abc" && shift > 0) k.id.uppercase(loc(lang)) else k.id, x, y, 22f)
+          else -> text(if (page == "abc" && shift > 0) k.id.uppercase(loc(lang)) else if (page == "abc") label(punct(lang, k.id)) else k.id, x, y, 22f)
         }
       }
       c.restoreToCount(layer)
+      if (page == "abc" && handwriting()) {
+        p.color = if (dark) Color.WHITE else Color.BLACK; p.strokeWidth = 4 * d; p.strokeCap = Paint.Cap.ROUND
+        for (stroke in this@Ime.ink + listOf(if (writing) path else emptyList()))
+          stroke.zipWithNext { a, b -> c.drawLine(a.first, a.second, b.first, b.second, p) }
+      }
       if (flash > 0f) postInvalidateOnAnimation()
-      down?.takeIf { alts.isEmpty() && !swiping && page == "abc" && it.id.length == 1 && it.id[0].isLetter() }?.let {
+      down?.takeIf { alts.isEmpty() && !swiping && page == "abc" && it.id.length == 1 && isWordChar(it.id[0]) }?.let {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(it.r.left - 8 * d, it.r.top - 50 * d, it.r.right + 8 * d, it.r.top, 12 * d, 12 * d, p); p.clearShadowLayer()
-        text(if (shift > 0) it.id.uppercase(loc(lang)) else it.id, it.r.centerX(), it.r.top - 25 * d, 34f) }
+        text(if (shift > 0) label(it.id).uppercase(loc(lang)) else label(it.id), it.r.centerX(), it.r.top - 25 * d, 34f) }
       if (alts.isNotEmpty()) {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(altLeft, altTop, altLeft + altWidth * alts.length, altTop + 48 * d, 12 * d, 12 * d, p); p.clearShadowLayer()
         alts.forEachIndexed { i, ch ->
           val x = altLeft + altWidth * i
-          if (i == alt) { p.color = 0xFF007AFF.toInt(); c.drawRoundRect(x + 2 * d, altTop + 3 * d, x + altWidth - 2 * d, altTop + 45 * d, 9 * d, 9 * d, p) }
+          if (i == alt) { p.color = accent; c.drawRoundRect(x + 2 * d, altTop + 3 * d, x + altWidth - 2 * d, altTop + 45 * d, 9 * d, 9 * d, p) }
           text(cased(ch), x + altWidth / 2, altTop + 24 * d, 24f, if (i == alt) Color.WHITE else ink) }
       }
       if (tones.isNotEmpty()) {
@@ -512,10 +693,10 @@ class Ime : InputMethodService() {
         ep.textSize = 29 * d
         tones.forEachIndexed { i, e ->
           val x = toneLeft + toneWidth * i
-          if (i == tone) { p.color = 0x55007AFF; c.drawRoundRect(x + 2 * d, toneTop + 3 * d, x + toneWidth - 2 * d, toneTop + 45 * d, 9 * d, 9 * d, p) }
+          if (i == tone) { p.color = (accent and 0x00FFFFFF) or (0x55 shl 24); c.drawRoundRect(x + 2 * d, toneTop + 3 * d, x + toneWidth - 2 * d, toneTop + 45 * d, 9 * d, 9 * d, p) }
           c.drawText(e, x + toneWidth / 2, toneTop + 34 * d, ep) }
       }
-      if (swiping) { p.color = 0x99007AFF.toInt(); p.strokeWidth = 5 * d; p.strokeCap = Paint.Cap.ROUND
+      if (swiping) { p.color = (accent and 0x00FFFFFF) or (0x99 shl 24); p.strokeWidth = 5 * d; p.strokeCap = Paint.Cap.ROUND
         path.zipWithNext { a, b -> c.drawLine(a.first, a.second, b.first, b.second, p) } }
     }
 
@@ -602,11 +783,13 @@ class Ime : InputMethodService() {
       val i = e.actionIndex; val x = e.getX(i); val y = e.getY(i)
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-          removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(repeat); tones = emptyList()
+          removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(repeat); tones = emptyList()
           down?.let { if (!repeats(it.id)) press(if (alts.isEmpty()) it.id else alts[alt].toString()) }
           alts = "" // fast two-thumb typing
           down = null; swiping = false; inGrid = false; micArmed = false; path.clear(); path.add(x to y)
-          if ((page == "emoji" || page == "clips") && y > gridTop && y < gridBottom) {
+          if (writing) { writing = false }
+          if (inPad(x, y)) { writing = true; owner = e.getPointerId(i)
+          } else if ((page == "emoji" || page == "clips") && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
             pressX = x; pressY = y; if (page == "emoji") postDelayed(longEmoji, 350)
@@ -615,6 +798,12 @@ class Ime : InputMethodService() {
             if (x < 48 * d) press(if (page in PANELS) "abc" else "menu")
             else if (page in PANELS) Unit
             else if (x > width - 48 * d) { micArmed = true; owner = e.getPointerId(i) } // opens on release
+            else if (cands.isNotEmpty()) {
+              val slot = ((x - 48 * d) * 6 / (width - 96 * d)).toInt()
+              val from = if (candPage * 5 < cands.size) candPage * 5 else 0
+              if (slot >= 5 && cands.size > 5) candPage = if ((candPage + 1) * 5 < cands.size) candPage + 1 else 0
+              else cands.getOrNull(from + slot)?.let(::choose)
+            }
             else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
               prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
             else bar.getOrNull(((x - 48 * d) * 3 / (width - 96 * d)).toInt())?.let(::pick)
@@ -625,6 +814,7 @@ class Ime : InputMethodService() {
             if (down != null && prefs.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             down?.id?.takeIf(::repeats)?.let { repeatId = it; press(it); postDelayed(repeat, 400) }
             if (down?.id == ",") postDelayed(longComma, 350)
+            if (down?.id == "123") postDelayed(longPad, 350)
             if (page == "abc" && down?.id?.singleOrNull()?.let { ACCENTS[lang]?.containsKey(it) } == true) postDelayed(longLetter, 350)
           }
         }
@@ -633,7 +823,8 @@ class Ime : InputMethodService() {
           val at = e.findPointerIndex(owner)
           if (micArmed && at >= 0 && kotlin.math.hypot(e.getX(at) - path[0].first, e.getY(at) - path[0].second) > 10 * d) micArmed = false
           val k = down
-          if (alts.isNotEmpty()) {
+          if (writing) { if (at >= 0) path.add(e.getX(at) to e.getY(at)) }
+          else if (alts.isNotEmpty()) {
             if (at >= 0) alt = ((e.getX(at) - altLeft) / altWidth).toInt().coerceIn(0, alts.length - 1)
           } else if (tones.isNotEmpty()) {
             tone = ((e.x - toneLeft) / toneWidth).toInt().coerceIn(0, tones.size - 1)
@@ -642,7 +833,7 @@ class Ime : InputMethodService() {
             if (kotlin.math.abs(e.y - startY) > 8 * d) { scrolled = true; removeCallbacks(longEmoji) }
             if (scrolled) scroll = (scroll + lastY - e.y).coerceIn(0f, maxScroll())
             lastY = e.y
-          } else if (e.findPointerIndex(owner) >= 0 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && prefs.getBoolean("swipe", true)) {
+          } else if (e.findPointerIndex(owner) >= 0 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && lang !in CASELESS && prefs.getBoolean("swipe", true)) {
             val at = e.findPointerIndex(owner); val mx = e.getX(at); val my = e.getY(at)
             path.add(mx to my)
             if (!k.r.contains(mx, my)) removeCallbacks(longLetter)
@@ -651,10 +842,12 @@ class Ime : InputMethodService() {
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
           if (!inGrid && e.getPointerId(i) != owner) return true // an earlier finger, already typed
-          removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji)
+          removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji)
           val k = down; down = null
           if (k != null && page in PANELS) { flashId = k.id; flashAt = android.os.SystemClock.uptimeMillis() }
-          if (tones.isNotEmpty()) {
+          if (writing) {
+            writing = false; this@Ime.ink.add(path.toList()); path.clear(); candPage = 0; refresh()
+          } else if (tones.isNotEmpty()) {
             val chosen = tones[tone]; tones = emptyList(); inGrid = false
             velocity?.recycle(); velocity = null; typeEmoji(chosen)
           } else if (alts.isNotEmpty()) {
@@ -676,7 +869,7 @@ class Ime : InputMethodService() {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
           } else if (k != null && !repeats(k.id)) press(k.id)
         }
-        MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji); tones = emptyList(); alts = ""; down = null; swiping = false; inGrid = false; micArmed = false }
+        MotionEvent.ACTION_CANCEL -> { writing = false; removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); tones = emptyList(); alts = ""; down = null; swiping = false; inGrid = false; micArmed = false }
       }
       invalidate(); return true
     }

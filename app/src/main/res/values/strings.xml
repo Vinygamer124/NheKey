@@ -30,4 +30,26 @@
   <string name="delete">Clear</string>
   <string name="sources">Dictionaries</string>
   <string name="no_image">This app does not accept images</string>
+  <string name="appearance">Appearance</string>
+  <string name="theme">Theme</string>
+  <string name="theme_system">Follow system</string>
+  <string name="theme_light">Light</string>
+  <string name="theme_dark">Dark</string>
+  <string name="theme_black">Black</string>
+  <string name="accent">Accent colour</string>
+  <string name="blue">Blue</string>
+  <string name="green">Green</string>
+  <string name="purple">Purple</string>
+  <string name="orange">Orange</string>
+  <string name="pink">Pink</string>
+  <string name="borders">Key borders</string>
+  <string name="pick_image">Choose background image</string>
+  <string name="remove_image">Remove background image</string>
+  <string name="arrangement">Layout</string>
+  <string name="one_hand">One-handed mode</string>
+  <string name="off">Off</string>
+  <string name="left">Left</string>
+  <string name="right">Right</string>
+  <string name="split">Split keyboard</string>
+  <string name="pad_hint">Hold ?123 to open the number pad.</string>
 </resources>

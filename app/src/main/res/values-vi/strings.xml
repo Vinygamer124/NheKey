@@ -30,4 +30,26 @@
   <string name="delete">Xoá</string>
   <string name="sources">Nguồn từ điển</string>
   <string name="no_image">Ứng dụng này không nhận ảnh</string>
+  <string name="appearance">Giao diện</string>
+  <string name="theme">Chủ đề</string>
+  <string name="theme_system">Theo hệ thống</string>
+  <string name="theme_light">Sáng</string>
+  <string name="theme_dark">Tối</string>
+  <string name="theme_black">Đen</string>
+  <string name="accent">Màu nhấn</string>
+  <string name="blue">Xanh dương</string>
+  <string name="green">Xanh lá</string>
+  <string name="purple">Tím</string>
+  <string name="orange">Cam</string>
+  <string name="pink">Hồng</string>
+  <string name="borders">Viền phím</string>
+  <string name="pick_image">Chọn ảnh nền</string>
+  <string name="remove_image">Xoá ảnh nền</string>
+  <string name="arrangement">Bố cục</string>
+  <string name="one_hand">Chế độ một tay</string>
+  <string name="off">Tắt</string>
+  <string name="left">Trái</string>
+  <string name="right">Phải</string>
+  <string name="split">Bàn phím tách đôi</string>
+  <string name="pad_hint">Nhấn giữ ?123 để mở bàn số.</string>
 </resources>

@@ -1,12 +1,13 @@
 package com.alex.nhekey
 import android.content.Context
-import java.util.zip.GZIPInputStream
+import org.tukaani.xz.XZInputStream
 import kotlin.math.ln
 
 class Word(val freq: Int, val next: List<String>, val bare: String)
 
 /** Wikipedia unigram/bigram data plus silent on-device learning. */
 class Dict(private val ctx: Context) {
+  private val VOWELS = "aeiouyаеиоуыэюяіїєъαεηιουω"
   private val COMMON = "tôi bạn anh em mình không được là có và của cho này đó đi làm gì thì mà rồi cũng như với ở ra vào lại đã đang sẽ rất nhé nha ạ ơi".split(" ").toSet()
   private val prefs = ctx.getSharedPreferences("habit", 0)
   /** The word before the previous one, for two-word context. */
@@ -15,7 +16,9 @@ class Dict(private val ctx: Context) {
   private val cache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Word>>()
   fun words(lang: String) = cache.computeIfAbsent(lang) {
     HashMap<String, Word>(40000).also { m ->
-      GZIPInputStream(ctx.assets.open("$lang.bin")).bufferedReader().forEachLine {
+      // A language without a bundled dictionary still types; it only learns from the user.
+      if ("$lang.xz" in ctx.assets.list("").orEmpty())
+      XZInputStream(ctx.assets.open("$lang.xz")).bufferedReader().forEachLine {
         val p = it.split('\t')
         if (' ' in p[0]) { contexts["$lang:${p[0]}"] = p[2].split(' '); return@forEachLine }
         val bare = if (p[0].all { c -> c.code < 128 }) p[0] else Telex.bare(p[0]) // plain words need no normalising
@@ -78,10 +81,11 @@ class Dict(private val ctx: Context) {
   }
 
   /** Judge an unknown token: only plausible words are ever counted. */
-  private fun plausible(l: String, w: String) = w.length in 2..15 && w.all(Char::isLetter) &&
+  private fun plausible(l: String, w: String) = w.length in 2..15 && w.all { isWordChar(it) || it == '\u200C' } &&
     !Regex("(.)\\1\\1").containsMatchIn(w) &&
     if (l == "vi") Telex.valid(w)
-    else w.any { it in "aeiouyąęóıöü" } && !Regex("[^aeiouy]{5}").containsMatchIn(w)
+    else if (l in CASELESS) true // vowels are mostly unwritten
+    else Telex.bare(w).any { it in VOWELS } && !Regex("[^$VOWELS]{6}").containsMatchIn(Telex.bare(w))
 
   fun learn(l: String, prev: String, word: String, delta: Int = 1) {
     if (!ready(l)) return // still loading: skip rather than stall the key press
@@ -156,7 +160,79 @@ object Keys {
     "AZERTY" to listOf("azertyuiop", "qsdfghjklm", "wxcvbn"),
     "QWERTZ" to listOf("qwertzuiop", "asdfghjkl", "yxcvbnm"),
     "Dvorak" to listOf("pyfgcrl", "aoeuidhtns", "qjkxbmwvz"))
-  fun rows(name: String?) = layouts[name] ?: layouts.getValue("QWERTY")
+  private val own = mapOf(
+    "ru" to linkedMapOf(
+      "ЙЦУКЕН" to listOf("йцукенгшщзх", "фывапролджэ", "ячсмитьбю"),
+      "Phonetic" to listOf("явертыуиопшщ", "асдфгхйклэ", "зьцжбнмчю")),
+    "uk" to linkedMapOf("ЙЦУКЕН" to listOf("йцукенгшщзхї", "фівапролджє", "ячсмитьбю")),
+    "bg" to linkedMapOf(
+      "BDS" to listOf("уеишщксдзц", "ьяаожгтнвмч", "юйъфхпрлб"),
+      "Phonetic" to listOf("явертъуиопшщ", "асдфгхйклч", "зьцжбнмю")),
+    "sr" to linkedMapOf("Ћирилица" to listOf("љњертзуиопшђ", "асдфгхјклчћж", "џцвбнм")),
+    "sr-latn" to linkedMapOf("Latinica" to listOf("qwertzuiopšđ", "asdfghjklčćž", "yxcvbnm")),
+    "el" to linkedMapOf("Greek" to listOf("ςερτυθιοπ", "ασδφγηξκλ", "ζχψωβνμ")),
+    // Right-to-left scripts: rows are still listed as the keys appear, left to right.
+    "ar" to linkedMapOf(
+      "Arabic" to listOf("ضصثقفغعهخحجد", "شسيبلاتنمكط", "ذءؤرىئةوزظ"),
+      "Arabic PC" to listOf("ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرﻻىةوزظ")), // ﻻ types لا
+    "fa" to linkedMapOf(
+      "Persian" to listOf("ضصثقفغعهخحجچ", "شسیبلاتنمکگ", "ظطزرذدپو"),
+      "Persian Extended" to listOf("ضصثقفغعهخحجچ", "شسیبلاتنمکگ", "ظطژزرذدپوئ\u200C")),
+    "ur" to linkedMapOf(
+      "Urdu" to listOf("قوعرتےءیہپ", "اسدفگھجکل", "زشچطبنمں"),
+      "Urdu Transliteration" to layouts.getValue("QWERTY")),
+    "ur-latn" to linkedMapOf("Urdu Latin" to layouts.getValue("QWERTY")),
+    "hi" to linkedMapOf(
+      "Devanagari" to listOf("ौैाीूबहगदजड\u093C", "ोे्िुपरकतचट", "ंमनवलसयृ"),
+      "Transliteration" to layouts.getValue("QWERTY")),
+    "hi-latn" to linkedMapOf("Hinglish" to layouts.getValue("QWERTY")),
+    "bn" to linkedMapOf(
+      "Bengali" to listOf("ৌৈাীূবহগদজড\u09DF", "োে্িুপরকতচট", "ংমনলসযৃ"),
+      "Transliteration" to layouts.getValue("QWERTY")),
+    "bn-latn" to linkedMapOf("Latin" to layouts.getValue("QWERTY")),
+    "ta" to linkedMapOf(
+      "Tamil" to listOf("ஆஈஊஐஏளறனடணசஞ", "அஇஉ்எகபமதநய", "ஔஓஒவஙலரழ"),
+      "Transliteration" to layouts.getValue("QWERTY")),
+    "ta-latn" to linkedMapOf("Latin" to layouts.getValue("QWERTY")),
+    "th" to linkedMapOf(
+      // "Thai" groups vowels and tone marks above the consonants; rarer letters are on shift.
+      "Thai" to listOf("ะาิีุูเแโไใ", "ั่้๊๋์็ึืำๆ", "กขคงจชดตทนบ", "ปพฟมยรลวสหอ"),
+      "Thai Kedmanee" to listOf("ๅ/-ภถุึคตจขช", "ๆไำพะัีรนยบลฃ", "ฟหกดเ้่าสวง", "ผปแอิืทมใฝ")),
+    "ko" to linkedMapOf(
+      "두벌식 (2-set)" to listOf("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"),
+      "천지인" to listOf("ㅣㆍㅡ", "ㄱㄴㄷ", "ㅂㅅㅈㅇ"),
+      "단모음" to listOf("ㅂㅈㄷㄱㅅㅗㅐㅔ", "ㅁㄴㅇㄹㅎㅓㅏㅣ", "ㅋㅌㅊㅍㅜㅡ")),
+    "ja" to linkedMapOf(
+      "QWERTY Romaji" to layouts.getValue("QWERTY"),
+      "Kana" to listOf("ぬふあうえおやゆよわほへ", "たていすかんなにらせ゛を", "ちとしはきくまのりれけむ", "つさそひこみもねるめろー")),
+    "zh-hans" to linkedMapOf(
+      "Pinyin" to layouts.getValue("QWERTY"),
+      "Stroke" to listOf("一丨丿", "丶乙", ""),
+      "Handwriting" to listOf("", "", "")),
+    "zh-hant" to linkedMapOf(
+      "Zhuyin (Bopomofo)" to listOf("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦ", "ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ", "ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ", "ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ"),
+      "Cangjie" to layouts.getValue("QWERTY"),
+      "Pinyin" to layouts.getValue("QWERTY"),
+      "Handwriting" to listOf("", "", "")),
+    "he" to linkedMapOf(
+      "Hebrew" to listOf("קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ"),
+      "Hebrew QWERTY" to listOf("קוארטיעפףץ", "שסדגהחכלך", "זצתבנמםן")))
+
+  /** Second layer of the native layouts, shown while shift is on. */
+  private val layers = mapOf(
+    "ko/두벌식 (2-set)" to listOf("ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"),
+    "hi/Devanagari" to listOf("औऐआईऊभङघधझढऑ", "ओएअइउफऱखथछठ", "ँणञऋळशषः"),
+    "bn/Bengali" to listOf("ঔঐআঈঊভঙঘধঝঢৎ", "ওএঅইউফ\u09DCখথছঠ", "ঁণঞঋশষঃ"),
+    "ta/Tamil" to listOf("ஜஷஸஹஃௐ", "ாிீுூெேைொோௌ", "்"),
+    "th/Thai" to listOf("ฃฅฆฉซฌญฎฏฐฑ", "ฒณถธผฝภศษฬฮ", "ฤฦๅฯฺํ๎฿", "๐๑๒๓๔๕๖๗๘๙"),
+    "th/Thai Kedmanee" to listOf("+๑๒๓๔ู฿๕๖๗๘๙", "๐\"ฎฑธํ๊ณฯญฐฅ", "ฤฆฏโฌ็๋ษศซ", "()ฉฮฺ์?ฒฬฦ"))
+  fun shifted(lang: String, saved: String?) = layers["$lang/${chosen(lang, saved)}"]
+
+  /** The layouts offered for a language; the first one is its default. */
+  fun of(lang: String): Map<String, List<String>> =
+    own[lang] ?: if (lang == "vi") layouts.filterKeys { it != "Dvorak" } else layouts
+  fun chosen(lang: String, saved: String?) = of(lang).let { if (saved != null && saved in it) saved else it.keys.first() }
+  fun rows(lang: String, saved: String?) = of(lang).getValue(chosen(lang, saved))
 
   fun near(rows: List<String>, c: Char): List<Char> {
     val at = rows.flatMapIndexed { row, s -> s.mapIndexed { i, ch -> ch to (i + (10 - s.length) / 2f to row) } }.toMap()
@@ -165,10 +241,34 @@ object Keys {
   }
 }
 
-/** Languages with a bundled dictionary (assets/<code>.bin), in globe-key order. */
+/** Languages with a bundled dictionary (dict/<code>.bin, packed to assets/<code>.xz by the workflow), in globe-key order. */
 val LANGS = linkedMapOf("vi" to "Tiếng Việt", "en" to "English", "id" to "Indonesia",
   "es" to "Español", "pt" to "Português", "fr" to "Français", "de" to "Deutsch",
-  "it" to "Italiano", "nl" to "Nederlands", "tl" to "Tagalog", "pl" to "Polski", "tr" to "Türkçe")
+  "it" to "Italiano", "nl" to "Nederlands", "tl" to "Tagalog", "pl" to "Polski", "tr" to "Türkçe",
+  "af" to "Afrikaans", "ca" to "Català", "cs" to "Čeština", "da" to "Dansk",
+  "et" to "Eesti", "fi" to "Suomi", "hr" to "Hrvatski", "hu" to "Magyar",
+  "is" to "Íslenska", "lt" to "Lietuvių", "lv" to "Latviešu", "ms" to "Melayu",
+  "no" to "Norsk", "ro" to "Română", "sk" to "Slovenčina", "sl" to "Slovenščina",
+  "sq" to "Shqip", "sv" to "Svenska", "sw" to "Kiswahili",
+  "ru" to "Русский", "uk" to "Українська", "bg" to "Български", "sr" to "Српски", "sr-latn" to "Srpski", "el" to "Ελληνικά",
+  "ar" to "العربية", "fa" to "فارسی", "ur" to "اردو", "ur-latn" to "Urdu (Latin)", "he" to "עברית",
+  "hi" to "हिन्दी", "hi-latn" to "Hinglish", "bn" to "বাংলা", "bn-latn" to "Bangla (Latin)",
+  "ta" to "தமிழ்", "ta-latn" to "Tamil (Latin)", "th" to "ไทย",
+  "ko" to "한국어", "ja" to "日本語", "zh-hans" to "简体中文", "zh-hant" to "繁體中文")
+
+/** Scripts without capital letters. */
+val CASELESS = setOf("ar", "fa", "ur", "he", "hi", "bn", "ta", "th", "ko", "ja", "zh-hans", "zh-hant")
+
+/** Letters plus the vowel signs and tone marks that belong to a word. */
+fun isWordChar(c: Char) = c.isLetter() || Character.getType(c).toByte().let {
+  it == Character.NON_SPACING_MARK || it == Character.COMBINING_SPACING_MARK }
+
+/** Punctuation as written in [l]; other characters are returned unchanged. */
+fun punct(l: String, c: String): String = if (l == "ja" || l.startsWith("zh")) when (c) {
+    "," -> if (l == "ja") "、" else "，"; "." -> "。"; "?" -> "？"; else -> c }
+  else if (l == "hi" || l == "bn") (if (c == ".") "।" else c)
+  else if (l != "ar" && l != "fa" && l != "ur") c else when (c) {
+  "," -> "،"; "?" -> "؟"; ";" -> "؛"; "." -> if (l == "ur") "۔" else c; else -> c }
 
 /** Turkish has a dotted and a dotless i, so casing depends on the language. */
 fun loc(l: String): java.util.Locale = if (l == "tr") java.util.Locale("tr") else java.util.Locale.ROOT
@@ -185,7 +285,7 @@ fun enabledLangs(ctx: Context): List<String> {
     val used = prefs.all.isNotEmpty() || ctx.getSharedPreferences("habit", 0).all.isNotEmpty()
     val system = ctx.resources.configuration.locales
     val phone = (0 until system.size()).map {
-      when (val l = system[it].language) { "in" -> "id"; "fil" -> "tl"; else -> l } }
+      when (val l = system[it].language) { "in" -> "id"; "iw" -> "he"; "fil" -> "tl"; "nb", "nn" -> "no"; else -> l } }
     val first = if (used) setOf("vi", "en") else (phone.filter { it in LANGS } + "en").toSet()
     prefs.edit().putStringSet("langs", first).apply()
     first
