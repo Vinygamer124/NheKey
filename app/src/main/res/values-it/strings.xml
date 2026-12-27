@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Configurazione</string>
+  <string name="enable">Attiva NheKey</string>
+  <string name="choose">Scegli tastiera</string>
+  <string name="ready">Pronto. NheKey è in uso.</string>
+  <string name="step1">Passaggio 1: attiva NheKey nelle impostazioni.</string>
+  <string name="step2">Passaggio 2: scegli NheKey come tastiera.</string>
+  <string name="try_title">Prova</string>
+  <string name="try_hint">Scrivi qui per vedere le modifiche</string>
+  <string name="typing">Digitazione</string>
+  <string name="swipe">Digitazione a scorrimento</string>
+  <string name="wu">W diventa ư</string>
+  <string name="wu_about">Disattiva per lasciare w una w da sola</string>
+  <string name="numbers">Riga dei numeri</string>
+  <string name="vibrate">Vibrazione alla pressione</string>
+  <string name="languages">Lingue</string>
+  <string name="manage">Aggiungi o rimuovi lingue</string>
+  <string name="layout">Layout: %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Annulla</string>
+  <string name="size">Dimensioni</string>
+  <string name="height">Altezza</string>
+  <string name="font">Dimensione testo</string>
+  <string name="lift">Spazio inferiore</string>
+  <string name="privacy">Privacy</string>
+  <string name="privacy_about">Le nuove parole vengono apprese solo su questo dispositivo, mai nei campi password.</string>
+  <string name="clear_data">Cancella dati appresi</string>
+  <string name="clear_q">Cancellare i dati appresi\?</string>
+  <string name="irreversible">L’azione è irreversibile.</string>
+  <string name="delete">Cancella</string>
+  <string name="sources">Dizionari</string>
+  <string name="no_image">Questa app non accetta immagini</string>
+</resources>

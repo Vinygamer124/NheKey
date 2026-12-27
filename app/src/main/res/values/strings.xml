@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Setup</string>
+  <string name="enable">Enable NheKey</string>
+  <string name="choose">Choose keyboard</string>
+  <string name="ready">Ready. NheKey is in use.</string>
+  <string name="step1">Step 1: enable NheKey in system settings.</string>
+  <string name="step2">Step 2: choose NheKey as your keyboard.</string>
+  <string name="try_title">Try it</string>
+  <string name="try_hint">Type here to see your changes</string>
+  <string name="typing">Typing</string>
+  <string name="swipe">Swipe typing</string>
+  <string name="wu">W types ư</string>
+  <string name="wu_about">Turn off to keep a lone w as w</string>
+  <string name="numbers">Number row</string>
+  <string name="vibrate">Vibrate on key press</string>
+  <string name="languages">Languages</string>
+  <string name="manage">Add or remove languages</string>
+  <string name="layout">%1$s layout</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Cancel</string>
+  <string name="size">Size</string>
+  <string name="height">Height</string>
+  <string name="font">Text size</string>
+  <string name="lift">Bottom space</string>
+  <string name="privacy">Privacy</string>
+  <string name="privacy_about">New words are learned on this device only, never in password fields.</string>
+  <string name="clear_data">Clear learned data</string>
+  <string name="clear_q">Clear learned data\?</string>
+  <string name="irreversible">This cannot be undone.</string>
+  <string name="delete">Clear</string>
+  <string name="sources">Dictionaries</string>
+  <string name="no_image">This app does not accept images</string>
+</resources>

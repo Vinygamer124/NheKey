@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Einrichtung</string>
+  <string name="enable">NheKey aktivieren</string>
+  <string name="choose">Tastatur auswählen</string>
+  <string name="ready">Fertig. NheKey wird verwendet.</string>
+  <string name="step1">Schritt 1: NheKey in den Einstellungen aktivieren.</string>
+  <string name="step2">Schritt 2: NheKey als Tastatur auswählen.</string>
+  <string name="try_title">Ausprobieren</string>
+  <string name="try_hint">Hier tippen, um Änderungen zu sehen</string>
+  <string name="typing">Eingabe</string>
+  <string name="swipe">Wischeingabe</string>
+  <string name="wu">W wird zu ư</string>
+  <string name="wu_about">Ausschalten, damit ein einzelnes w bleibt</string>
+  <string name="numbers">Zahlenreihe</string>
+  <string name="vibrate">Vibration beim Tippen</string>
+  <string name="languages">Sprachen</string>
+  <string name="manage">Sprachen hinzufügen oder entfernen</string>
+  <string name="layout">Layout: %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Abbrechen</string>
+  <string name="size">Größe</string>
+  <string name="height">Höhe</string>
+  <string name="font">Textgröße</string>
+  <string name="lift">Abstand unten</string>
+  <string name="privacy">Datenschutz</string>
+  <string name="privacy_about">Neue Wörter werden nur auf diesem Gerät gelernt, nie in Passwortfeldern.</string>
+  <string name="clear_data">Gelernte Daten löschen</string>
+  <string name="clear_q">Gelernte Daten löschen\?</string>
+  <string name="irreversible">Das kann nicht rückgängig gemacht werden.</string>
+  <string name="delete">Löschen</string>
+  <string name="sources">Wörterbücher</string>
+  <string name="no_image">Diese App akzeptiert keine Bilder</string>
+</resources>

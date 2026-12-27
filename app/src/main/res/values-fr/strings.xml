@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Configuration</string>
+  <string name="enable">Activer NheKey</string>
+  <string name="choose">Choisir le clavier</string>
+  <string name="ready">Prêt. NheKey est utilisé.</string>
+  <string name="step1">Étape 1 : activez NheKey dans les paramètres.</string>
+  <string name="step2">Étape 2 : choisissez NheKey comme clavier.</string>
+  <string name="try_title">Essayer</string>
+  <string name="try_hint">Saisissez ici pour voir les changements</string>
+  <string name="typing">Saisie</string>
+  <string name="swipe">Saisie par glissement</string>
+  <string name="wu">W donne ư</string>
+  <string name="wu_about">Désactivez pour qu’un w seul reste w</string>
+  <string name="numbers">Rangée de chiffres</string>
+  <string name="vibrate">Vibration des touches</string>
+  <string name="languages">Langues</string>
+  <string name="manage">Ajouter ou retirer des langues</string>
+  <string name="layout">Disposition : %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Annuler</string>
+  <string name="size">Dimensions</string>
+  <string name="height">Hauteur</string>
+  <string name="font">Taille du texte</string>
+  <string name="lift">Espace inférieur</string>
+  <string name="privacy">Confidentialité</string>
+  <string name="privacy_about">Les nouveaux mots sont appris sur cet appareil uniquement, jamais dans les champs de mot de passe.</string>
+  <string name="clear_data">Effacer les données apprises</string>
+  <string name="clear_q">Effacer les données apprises \?</string>
+  <string name="irreversible">Cette action est irréversible.</string>
+  <string name="delete">Effacer</string>
+  <string name="sources">Dictionnaires</string>
+  <string name="no_image">Cette application n’accepte pas les images</string>
+</resources>

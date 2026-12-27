@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Pag-setup</string>
+  <string name="enable">I-enable ang NheKey</string>
+  <string name="choose">Pumili ng keyboard</string>
+  <string name="ready">Handa na. Ginagamit ang NheKey.</string>
+  <string name="step1">Hakbang 1: i-enable ang NheKey sa settings.</string>
+  <string name="step2">Hakbang 2: piliin ang NheKey bilang keyboard.</string>
+  <string name="try_title">Subukan</string>
+  <string name="try_hint">Mag-type dito para makita ang pagbabago</string>
+  <string name="typing">Pag-type</string>
+  <string name="swipe">Swipe typing</string>
+  <string name="wu">W nagiging ư</string>
+  <string name="wu_about">I-off para manatiling w ang nag-iisang w</string>
+  <string name="numbers">Hanay ng numero</string>
+  <string name="vibrate">Vibrate sa pagpindot</string>
+  <string name="languages">Mga wika</string>
+  <string name="manage">Magdagdag o mag-alis ng wika</string>
+  <string name="layout">Layout ng %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Kanselahin</string>
+  <string name="size">Laki</string>
+  <string name="height">Taas</string>
+  <string name="font">Laki ng teksto</string>
+  <string name="lift">Espasyo sa ibaba</string>
+  <string name="privacy">Privacy</string>
+  <string name="privacy_about">Sa device lang natututunan ang mga bagong salita, hindi sa mga field ng password.</string>
+  <string name="clear_data">Burahin ang natutunang data</string>
+  <string name="clear_q">Burahin ang natutunang data\?</string>
+  <string name="irreversible">Hindi na ito maibabalik.</string>
+  <string name="delete">Burahin</string>
+  <string name="sources">Mga diksyunaryo</string>
+  <string name="no_image">Hindi tumatanggap ng larawan ang app na ito</string>
+</resources>

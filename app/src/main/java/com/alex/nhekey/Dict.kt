@@ -174,3 +174,21 @@ val LANGS = linkedMapOf("vi" to "Tiếng Việt", "en" to "English", "id" to "In
 fun loc(l: String): java.util.Locale = if (l == "tr") java.util.Locale("tr") else java.util.Locale.ROOT
 fun up(c: Char, l: String) = if (l == "tr" && c == 'i') 'İ' else c.uppercaseChar()
 fun cap(s: String, l: String) = s.replaceFirstChar { up(it, l) }
+
+/**
+ * Enabled languages in globe-key order. A new install starts with the phone's languages plus English;
+ * an existing install that never chose keeps the old Vietnamese + English default.
+ */
+fun enabledLangs(ctx: Context): List<String> {
+  val prefs = ctx.getSharedPreferences("set", 0)
+  val saved = prefs.getStringSet("langs", null) ?: run {
+    val used = prefs.all.isNotEmpty() || ctx.getSharedPreferences("habit", 0).all.isNotEmpty()
+    val system = ctx.resources.configuration.locales
+    val phone = (0 until system.size()).map {
+      when (val l = system[it].language) { "in" -> "id"; "fil" -> "tl"; else -> l } }
+    val first = if (used) setOf("vi", "en") else (phone.filter { it in LANGS } + "en").toSet()
+    prefs.edit().putStringSet("langs", first).apply()
+    first
+  }
+  return LANGS.keys.filter { it in saved }.ifEmpty { listOf("en") }
+}

@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Konfiguracja</string>
+  <string name="enable">Włącz NheKey</string>
+  <string name="choose">Wybierz klawiaturę</string>
+  <string name="ready">Gotowe. NheKey jest w użyciu.</string>
+  <string name="step1">Krok 1: włącz NheKey w ustawieniach.</string>
+  <string name="step2">Krok 2: wybierz NheKey jako klawiaturę.</string>
+  <string name="try_title">Wypróbuj</string>
+  <string name="try_hint">Pisz tutaj, aby zobaczyć zmiany</string>
+  <string name="typing">Pisanie</string>
+  <string name="swipe">Pisanie gestami</string>
+  <string name="wu">W daje ư</string>
+  <string name="wu_about">Wyłącz, aby samo w pozostało w</string>
+  <string name="numbers">Rząd cyfr</string>
+  <string name="vibrate">Wibracje przy pisaniu</string>
+  <string name="languages">Języki</string>
+  <string name="manage">Dodaj lub usuń języki</string>
+  <string name="layout">Układ: %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Anuluj</string>
+  <string name="size">Rozmiar</string>
+  <string name="height">Wysokość</string>
+  <string name="font">Rozmiar tekstu</string>
+  <string name="lift">Odstęp u dołu</string>
+  <string name="privacy">Prywatność</string>
+  <string name="privacy_about">Nowe słowa są zapamiętywane tylko na tym urządzeniu, nigdy w polach haseł.</string>
+  <string name="clear_data">Wyczyść wyuczone dane</string>
+  <string name="clear_q">Wyczyścić wyuczone dane\?</string>
+  <string name="irreversible">Tej operacji nie można cofnąć.</string>
+  <string name="delete">Wyczyść</string>
+  <string name="sources">Słowniki</string>
+  <string name="no_image">Ta aplikacja nie przyjmuje obrazów</string>
+</resources>

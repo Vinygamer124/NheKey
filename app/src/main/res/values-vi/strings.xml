@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Thiết lập</string>
+  <string name="enable">Bật NheKey</string>
+  <string name="choose">Chọn làm bàn phím</string>
+  <string name="ready">Đã sẵn sàng. NheKey đang được dùng.</string>
+  <string name="step1">Bước 1: bật NheKey trong cài đặt.</string>
+  <string name="step2">Bước 2: chọn NheKey làm bàn phím.</string>
+  <string name="try_title">Gõ thử</string>
+  <string name="try_hint">Nhập ở đây để xem thay đổi</string>
+  <string name="typing">Cách gõ</string>
+  <string name="swipe">Vuốt để nhập từ</string>
+  <string name="wu">Phím w thành ư</string>
+  <string name="wu_about">Tắt nếu muốn w đứng một mình vẫn là w</string>
+  <string name="numbers">Hàng phím số</string>
+  <string name="vibrate">Rung khi gõ</string>
+  <string name="languages">Ngôn ngữ</string>
+  <string name="manage">Thêm hoặc bớt ngôn ngữ</string>
+  <string name="layout">Bố cục %1$s</string>
+  <string name="ok">Xong</string>
+  <string name="cancel">Huỷ</string>
+  <string name="size">Kích thước</string>
+  <string name="height">Chiều cao</string>
+  <string name="font">Cỡ chữ</string>
+  <string name="lift">Khoảng trống dưới</string>
+  <string name="privacy">Riêng tư</string>
+  <string name="privacy_about">Từ mới chỉ được học trên máy, không học trong ô mật khẩu.</string>
+  <string name="clear_data">Xoá dữ liệu đã học</string>
+  <string name="clear_q">Xoá dữ liệu đã học\?</string>
+  <string name="irreversible">Không thể hoàn tác.</string>
+  <string name="delete">Xoá</string>
+  <string name="sources">Nguồn từ điển</string>
+  <string name="no_image">Ứng dụng này không nhận ảnh</string>
+</resources>

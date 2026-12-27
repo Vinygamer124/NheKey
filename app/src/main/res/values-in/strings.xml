@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Penyiapan</string>
+  <string name="enable">Aktifkan NheKey</string>
+  <string name="choose">Pilih keyboard</string>
+  <string name="ready">Siap. NheKey sedang digunakan.</string>
+  <string name="step1">Langkah 1: aktifkan NheKey di setelan.</string>
+  <string name="step2">Langkah 2: pilih NheKey sebagai keyboard.</string>
+  <string name="try_title">Coba</string>
+  <string name="try_hint">Ketik di sini untuk melihat perubahan</string>
+  <string name="typing">Pengetikan</string>
+  <string name="swipe">Ketik dengan geser</string>
+  <string name="wu">W menjadi ư</string>
+  <string name="wu_about">Matikan agar w tunggal tetap w</string>
+  <string name="numbers">Baris angka</string>
+  <string name="vibrate">Getar saat mengetik</string>
+  <string name="languages">Bahasa</string>
+  <string name="manage">Tambah atau hapus bahasa</string>
+  <string name="layout">Tata letak %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Batal</string>
+  <string name="size">Ukuran</string>
+  <string name="height">Tinggi</string>
+  <string name="font">Ukuran teks</string>
+  <string name="lift">Ruang bawah</string>
+  <string name="privacy">Privasi</string>
+  <string name="privacy_about">Kata baru hanya dipelajari di perangkat ini, tidak di kolom sandi.</string>
+  <string name="clear_data">Hapus data yang dipelajari</string>
+  <string name="clear_q">Hapus data yang dipelajari\?</string>
+  <string name="irreversible">Tindakan ini tidak dapat dibatalkan.</string>
+  <string name="delete">Hapus</string>
+  <string name="sources">Sumber kamus</string>
+  <string name="no_image">Aplikasi ini tidak menerima gambar</string>
+</resources>

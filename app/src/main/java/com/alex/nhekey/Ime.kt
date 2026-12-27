@@ -8,10 +8,20 @@ import android.text.InputType
 import android.view.*
 import android.widget.OverScroller
 import android.view.inputmethod.EditorInfo
+import androidx.core.content.FileProvider
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
+import java.io.File
 
 class Key(val id: String, val r: RectF)
 
 private val PANELS = setOf("menu", "select", "clips")
+private val ARROWS = setOf("s:left", "s:right", "s:up", "s:down")
+/** Keys that act on touch and keep repeating while held. */
+private fun repeats(id: String) = id == "del" || id in ARROWS
+private const val IMAGE = '\u0002' // marks a history entry that is a saved image file
+private const val MAX_CLIPS = 20
 /** Long-press letters per language, most common first. */
 private val ACCENTS = mapOf(
   "fr" to mapOf('a' to "àâæ", 'c' to "ç", 'e' to "éèêë", 'i' to "îï", 'o' to "ôœ", 'u' to "ùûü", 'y' to "ÿ"),
@@ -39,14 +49,59 @@ class Ime : InputMethodService() {
   @Volatile private var ticket = 0
   private var selecting = false; private var secretField = false
   private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
-  private val history get() = prefs.getString("clips", "")!!.split('\u0001').filter { it.isNotEmpty() }
+  private var history = listOf<String>()
+  private var hasSelection = false
   private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { remember() }
-  /** Keep the 5 newest copied texts. Passwords and clips marked sensitive are skipped. */
+  private val clipDir by lazy { File(filesDir, "clips").apply { mkdirs() } }
+  /** Keep the newest copied texts and images. Passwords and clips marked sensitive are skipped. */
   private fun remember() {
-    if (secretField || clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
-    val t = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.replace("\u0001", "")?.take(2000)
-    if (t.isNullOrBlank()) return
-    prefs.edit().putString("clips", (listOf(t) + history).distinct().take(5).joinToString("\u0001")).apply()
+    // Only the field on screen counts: a password box left earlier must not block later copies.
+    if (secretField && isInputViewShown) return
+    val desc = clipboard.primaryClipDescription ?: return
+    if (desc.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
+    val item = clipboard.primaryClip?.getItemAt(0) ?: return
+    val uri = item.uri
+    if (uri != null && contentResolver.getType(uri)?.startsWith("image/") == true) return rememberImage(uri)
+    val t = item.coerceToText(this)?.toString()?.replace("\u0001", "")?.replace(IMAGE.toString(), "")?.take(50_000)
+    if (!t.isNullOrBlank()) add(t)
+  }
+  private fun rememberImage(uri: android.net.Uri) {
+    val type = contentResolver.getType(uri) ?: return
+    val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "png"
+    worker.execute {
+      runCatching {
+        val bytes = contentResolver.openInputStream(uri)!!.use { input ->
+          val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(65536)
+          while (true) { val n = input.read(buf); if (n < 0) break
+            out.write(buf, 0, n); check(out.size() <= 10_000_000) }
+          out.toByteArray()
+        }
+        // Named by content, so copying the same picture twice keeps one file.
+        val name = java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+        val file = File(clipDir, "$name.$ext").apply { writeBytes(bytes) }
+        main.post { add(IMAGE + file.name) }
+      }
+    }
+  }
+  private fun add(entry: String) = save((listOf(entry) + history).distinct().take(MAX_CLIPS))
+  private fun save(list: List<String>) {
+    history = list
+    prefs.edit().putString("clips", list.joinToString("\u0001")).apply()
+    val used = list.filter { it[0] == IMAGE }.map { it.substring(1) }.toSet()
+    clipDir.listFiles()?.filter { it.name !in used }?.forEach { it.delete() }
+    if (::board.isInitialized) board.invalidate()
+  }
+  private fun pasteClip(entry: String) {
+    commit(); last = ""; prev = ""
+    if (entry[0] != IMAGE) { currentInputConnection.commitText(entry, 1); return }
+    val file = File(clipDir, entry.substring(1))
+    val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "image/png"
+    val info = currentInputEditorInfo
+    val accepted = EditorInfoCompat.getContentMimeTypes(info).any { ClipDescription.compareMimeTypes(type, it) }
+    val sent = accepted && file.exists() && InputConnectionCompat.commitContent(currentInputConnection, info,
+      InputContentInfoCompat(FileProvider.getUriForFile(this, "$packageName.clips", file), ClipDescription("image", arrayOf(type)), null),
+      InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+    if (!sent) android.widget.Toast.makeText(this, R.string.no_image, android.widget.Toast.LENGTH_SHORT).show()
   }
   private fun move(code: Int) {
     val t = android.os.SystemClock.uptimeMillis()
@@ -54,8 +109,12 @@ class Ime : InputMethodService() {
     for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
       currentInputConnection?.sendKeyEvent(KeyEvent(t, t, action, code, 0, meta))
   }
+  private fun currentLang(): String {
+    val on = enabledLangs(this)
+    return prefs.getString("lang", null)?.takeIf { it in on } ?: if ("vi" in on) "vi" else on.first()
+  }
   override fun onCreate() {
-    super.onCreate(); dict = Dict(this); Emoji.load(assets); lang = prefs.getString("lang", "vi")!!.takeIf { it in LANGS } ?: "vi"
+    super.onCreate(); history = prefs.getString("clips", "")!!.split('\u0001').filter { it.isNotEmpty() }; dict = Dict(this); Emoji.load(assets); lang = currentLang()
     val first = lang
     worker.execute { dict.prefixes(first) } // others load when first switched to
     clipboard.addPrimaryClipChangedListener(clipListener)
@@ -66,11 +125,13 @@ class Ime : InputMethodService() {
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
     raw = ""; prev = ""; last = ""; glide = false
     Telex.wToU = prefs.getBoolean("wu", true)
+    val now = currentLang() // the enabled set may have changed in Settings
+    if (now != lang) { lang = now; worker.execute { dict.prefixes(now) } }
     val cls = e.inputType and InputType.TYPE_MASK_CLASS
     val v = e.inputType and InputType.TYPE_MASK_VARIATION
     val secret = (cls == InputType.TYPE_CLASS_TEXT && v in listOf(128, 144, 224)) ||
       (cls == InputType.TYPE_CLASS_NUMBER && v == 16) || e.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
-    secretField = secret; selecting = false
+    secretField = secret; selecting = false; hasSelection = e.initialSelStart != e.initialSelEnd
     // Email and URL fields are typed literally: no Telex, correction, suggestions or learning.
     private = secret || (cls == InputType.TYPE_CLASS_TEXT && v in listOf(16, 32, 208))
     page = if (cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_NUMBER) "pad" else "abc"
@@ -78,7 +139,8 @@ class Ime : InputMethodService() {
     val cm = getSystemService(ClipboardManager::class.java)
     val at = cm.primaryClipDescription?.timestamp ?: 0L
     val stale = at == prefs.getLong("pasted", -1) || System.currentTimeMillis() - at > 180_000
-    clip = if (secret || stale) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
+    val isImage = cm.primaryClipDescription?.hasMimeType("image/*") == true
+    clip = if (secret || stale || isImage) null else cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
     if (!secret && at != 0L) remember()
     tintNavigationBar()
     if (::board.isInitialized) board.requestLayout()
@@ -102,6 +164,7 @@ class Ime : InputMethodService() {
   }
   // Cursor moved by the user: drop the composing word.
   override fun onUpdateSelection(a: Int, b: Int, s: Int, e: Int, cs: Int, ce: Int) {
+    if (hasSelection != (s != e)) { hasSelection = s != e; if (::board.isInitialized) board.invalidate() }
     if (raw.isNotEmpty() && ce >= 0 && (s != ce || e != ce)) { raw = ""; currentInputConnection?.finishComposingText(); refresh() }
   }
 
@@ -168,7 +231,7 @@ class Ime : InputMethodService() {
     when (id) {
       "shift" -> shift = (shift + 1) % 3
       "menu" -> { commit(); page = "menu"; selecting = false }
-      "m:select", "m:clips" -> { commit(); page = if (id == "m:select") "select" else "clips" }
+      "m:select", "m:clips" -> { commit(); if (::board.isInitialized) board.resetScroll(); page = if (id == "m:select") "select" else "clips" }
       "m:settings" -> { commit(); page = "abc"
         startActivity(Intent(this, Settings::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
       "s:mode" -> selecting = !selecting
@@ -179,12 +242,10 @@ class Ime : InputMethodService() {
       "s:all", "s:copy", "s:cut", "s:paste" -> { commit(); last = ""; prev = ""; selecting = false
         ic.performContextMenuAction(when (id) { "s:all" -> android.R.id.selectAll; "s:copy" -> android.R.id.copy
           "s:cut" -> android.R.id.cut; else -> android.R.id.paste }) }
-      "clipclear" -> prefs.edit().remove("clips").apply()
-      "clip:0", "clip:1", "clip:2", "clip:3", "clip:4" -> history.getOrNull(id.last() - '0')?.let {
-        commit(); ic.commitText(it, 1); last = ""; prev = "" }
-      "123", "#+=", "abc", "emoji" -> { commit(); page = id }
+      "clipclear" -> save(emptyList())
+      "123", "#+=", "abc", "emoji" -> { commit(); if (id == "emoji" && ::board.isInitialized) board.resetScroll(); page = id }
       "globe" -> { commit()
-        val on = LANGS.keys.filter { it in prefs.getStringSet("langs", setOf("vi", "en"))!! }.ifEmpty { listOf("vi") }
+        val on = enabledLangs(this)
         lang = on[(on.indexOf(lang) + 1) % on.size]; prev = ""; prefs.edit().putString("lang", lang).apply()
         val next = lang; worker.execute { dict.prefixes(next) } }
       "mic" -> getSystemService(android.view.inputmethod.InputMethodManager::class.java).enabledInputMethodList
@@ -223,7 +284,13 @@ class Ime : InputMethodService() {
     private val fs get() = prefs.getInt("font", 100) / 100f
     private val lift get() = prefs.getInt("lift", 0) * d
     private val numbers get() = if (prefs.getBoolean("numbers", true)) 46 else 0
-    private val repeat = object : Runnable { override fun run() { press("del"); postDelayed(this, 60) } }
+    private var repeatId = "del"
+    private val repeat = object : Runnable { override fun run() { press(repeatId); postDelayed(this, 60) } }
+    private val thumbs = HashMap<String, Bitmap?>()
+    private val clipRow get() = 56 * d * h
+    private fun thumb(name: String) = thumbs.getOrPut(name) {
+      BitmapFactory.decodeFile(File(clipDir, name).path, BitmapFactory.Options().apply { inSampleSize = 8 }) }
+    private fun clipAt(y: Float) = history.getOrNull(((y - gridTop + scroll) / clipRow).toInt())
     private val longComma = Runnable { down = null; press("emoji"); invalidate() }
     private var alts = ""; private var alt = 0; private var altLeft = 0f; private var altTop = 0f
     private val altWidth get() = 40 * d
@@ -280,7 +347,9 @@ class Ime : InputMethodService() {
     }
     override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(wSpec), ((266 + numbers) * d * h + lift).toInt() + inset)
 
-    private fun maxScroll() = maxOf(0f, (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h - (gridBottom - gridTop))
+    fun resetScroll() { scroll = 0f; scroller.forceFinished(true) }
+    private fun maxScroll() = maxOf(0f, (if (page == "clips") history.size * clipRow
+      else (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h) - (gridBottom - gridTop))
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
     private fun layout() {
@@ -305,12 +374,13 @@ class Ime : InputMethodService() {
           Emoji.tabs.forEachIndexed { i, t -> add("tab$i:$t", 62 + i * (w - 124) / 10, 222f + n, (w - 124) / 10, 34f) } }
         "menu" -> listOf("m:select", "m:clips", "m:settings").forEachIndexed { i, id -> add(id, 8f, 58f + i * (64 + n / 4f), w - 16, 56f) }
         "select" -> {
-          val c = (w - 16) / 3; val step = 52 + n / 4f
-          listOf("s:home s:up s:end", "s:left s:mode s:right", "s:all s:down del", "s:copy s:cut s:paste").forEachIndexed { row, line ->
-            line.split(" ").forEachIndexed { col, id -> add(id, 4 + col * (c + 4), 52 + row * step, c, 46f) } } }
-        "clips" -> {
-          for (i in history.indices) add("clip:$i", 4f, 52f + i * 35, w - 8, 32f)
-          add("clipclear", w / 2 - 120, 230f + n, 240f, 32f) }
+          val c = (w - 20) / 4; val step = 52 + n / 4f
+          fun cell(id: String, col: Int, row: Int, tall: Int = 1) =
+            add(id, 4 + col * (c + 4), 52 + row * step, c, tall * step - 6)
+          cell("s:left", 0, 0, 3); cell("s:up", 1, 0); cell("s:mode", 1, 1); cell("s:down", 1, 2); cell("s:right", 2, 0, 3)
+          cell("s:home", 0, 3); cell("s:cut", 1, 3); cell("s:end", 2, 3)
+          cell("s:all", 3, 0); cell("s:copy", 3, 1); cell("s:paste", 3, 2); cell("del", 3, 3) }
+        "clips" -> add("clipclear", w / 2 - 120, 230f + n, 240f, 32f)
         "abc" -> {
           if (n > 0) row("1234567890", 50f, u, 42f)
           val (top, mid, low) = letters()
@@ -360,7 +430,22 @@ class Ime : InputMethodService() {
       } else if (page in PANELS) {
         menuButton(c, morph, ink)
         text(when (page) { "select" -> strings.select; "clips" -> strings.clips; else -> strings.menu }, width / 2f, 25 * d * h, 16f)
-        if (page == "clips" && history.isEmpty()) text(strings.noClips, width / 2f, 120 * d * h, 14f, Color.GRAY)
+        if (page == "clips") {
+          if (history.isEmpty()) text(strings.noClips, width / 2f, 120 * d * h, 14f, Color.GRAY)
+          scroll = scroll.coerceIn(0f, maxScroll())
+          c.save(); c.clipRect(0f, gridTop, width.toFloat(), gridBottom)
+          history.forEachIndexed { i, entry ->
+            val top = gridTop + i * clipRow - scroll
+            if (top < gridBottom && top + clipRow > gridTop) {
+              p.color = face; c.drawRoundRect(4 * d, top + 3 * d, width - 4 * d, top + clipRow - 3 * d, 9 * d, 9 * d, p)
+              if (entry[0] == IMAGE) thumb(entry.substring(1))?.let {
+                val tall = clipRow - 14 * d; val wide = minOf(width - 24 * d, tall * it.width / it.height)
+                c.drawBitmap(it, null, RectF((width - wide) / 2, top + 7 * d, (width + wide) / 2, top + 7 * d + tall), p) }
+              else text(entry.take(80).replace('\n', ' ').let { if (it.length > 36) it.take(36) + "…" else it }, width / 2f, top + clipRow / 2, 14f)
+            }
+          }
+          c.restore()
+        }
       } else {
         menuButton(c, morph, ink)
         val paste = clip; val barWidth = width - 96 * d
@@ -385,9 +470,6 @@ class Ime : InputMethodService() {
         p.color = if (k == down || (k.id == "s:mode" && selecting)) Color.GRAY else face; val shrink = if (page in PANELS && k == down) 2 * d else 0f
         c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
         if (flash > 0f && k.id == flashId) { p.color = Color.argb((flash * 110).toInt(), 0, 122, 255); c.drawRoundRect(r, 9 * d, 9 * d, p) }
-        /** Icon above a small caption. */
-        fun tile(label: String) { c.save(); c.scale(.75f, .75f, x, r.top + 13 * d * h); icon(c, k.id, x, r.top + 13 * d * h, ink); c.restore()
-          text(label, x, r.bottom - 9 * d * h, 11f) }
         /** Icon on the left, label in the middle. */
         fun wide(label: String) { icon(c, k.id, r.left + 30 * d, y, ink); text(label, x, y, 15f) }
         when (k.id) {
@@ -395,13 +477,12 @@ class Ime : InputMethodService() {
           "m:clips" -> wide(strings.clips)
           "m:settings" -> wide(strings.settings)
           "clipclear" -> wide(strings.clear)
-          "s:mode" -> tile(strings.mode)
-          "s:all" -> tile(strings.all)
-          "s:copy" -> tile(strings.copy)
-          "s:cut" -> tile(strings.cut)
-          "s:paste" -> tile(strings.paste)
+          "s:mode" -> text(strings.mode, x, y, 14f)
+          "s:all" -> text(strings.all, x, y, 14f)
+          "s:copy" -> text(strings.copy, x, y, 14f, if (hasSelection) ink else Color.GRAY)
+          "s:cut" -> text(strings.cut, x, y, 14f, if (hasSelection) ink else Color.GRAY)
+          "s:paste" -> text(strings.paste, x, y, 14f)
           "s:left", "s:right", "s:up", "s:down", "s:home", "s:end" -> icon(c, k.id, x, y, ink)
-          "clip:0", "clip:1", "clip:2", "clip:3", "clip:4" -> text(history.getOrNull(k.id.last() - '0').orEmpty().replace('\n', ' ').take(36), x, y, 14f)
           "globe", "shift", "del", "enter" -> icon(c, k.id, x, y, ink)
           "space" -> text(LANGS.getValue(lang), x, y, 14f, Color.GRAY)
           "," -> { c.save(); c.scale(.5f, .5f, x, r.top + 10 * d * h); icon(c, "emoji", x, r.top + 10 * d * h, ink); c.restore(); text(",", x, y + 3 * d * h, 20f) }
@@ -522,13 +603,13 @@ class Ime : InputMethodService() {
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
           removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(repeat); tones = emptyList()
-          down?.let { if (it.id != "del") press(if (alts.isEmpty()) it.id else alts[alt].toString()) }
+          down?.let { if (!repeats(it.id)) press(if (alts.isEmpty()) it.id else alts[alt].toString()) }
           alts = "" // fast two-thumb typing
           down = null; swiping = false; inGrid = false; micArmed = false; path.clear(); path.add(x to y)
-          if (page == "emoji" && y > gridTop && y < gridBottom) {
+          if ((page == "emoji" || page == "clips") && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
-            pressX = x; pressY = y; postDelayed(longEmoji, 350)
+            pressX = x; pressY = y; if (page == "emoji") postDelayed(longEmoji, 350)
           } else if (page != "emoji" && y < 48 * d * h) {
             val paste = clip
             if (x < 48 * d) press(if (page in PANELS) "abc" else "menu")
@@ -542,7 +623,7 @@ class Ime : InputMethodService() {
             val ty = if (page == "abc" && y < (214 + numbers) * d * h) y - 5 * d * h else y
             down = hit(x, ty)?.let { guess(it, x, ty) }; owner = e.getPointerId(i)
             if (down != null && prefs.getBoolean("vibrate", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            if (down?.id == "del") { press("del"); postDelayed(repeat, 400) }
+            down?.id?.takeIf(::repeats)?.let { repeatId = it; press(it); postDelayed(repeat, 400) }
             if (down?.id == ",") postDelayed(longComma, 350)
             if (page == "abc" && down?.id?.singleOrNull()?.let { ACCENTS[lang]?.containsKey(it) } == true) postDelayed(longLetter, 350)
           }
@@ -582,7 +663,7 @@ class Ime : InputMethodService() {
             micArmed = false; if (x > width - 48 * d && y < 48 * d * h) press("mic")
           } else if (inGrid) {
             inGrid = false
-            if (!scrolled) emojiAt(x, y)?.let(::typeEmoji) else velocity?.let {
+            if (!scrolled) { if (page == "clips") clipAt(y)?.let(::pasteClip) else emojiAt(x, y)?.let(::typeEmoji) } else velocity?.let {
               it.computeCurrentVelocity(1000)
               scroller.fling(0, scroll.toInt(), 0, -it.yVelocity.toInt(), 0, 0, 0, maxScroll().toInt()) }
             velocity?.recycle(); velocity = null
@@ -593,7 +674,7 @@ class Ime : InputMethodService() {
             if (found.isNotEmpty()) { glideWord(found[0]); ticket++; bar = found }
           } else if (k != null && k.id.startsWith("tab")) {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
-          } else if (k != null && k.id != "del") press(k.id)
+          } else if (k != null && !repeats(k.id)) press(k.id)
         }
         MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longLetter); removeCallbacks(longEmoji); tones = emptyList(); alts = ""; down = null; swiping = false; inGrid = false; micArmed = false }
       }

@@ -37,12 +37,11 @@ class Settings : AppCompatActivity() {
     (if (outlined) MaterialButton(context, null, M.attr.materialButtonOutlinedStyle) else MaterialButton(context)).also {
       it.text = t; it.setOnClickListener { run() }; addView(it, LinearLayout.LayoutParams(-1, -2)) }
 
-  private fun LinearLayout.toggle(t: String, about: String, key: String) {
-    addView(MaterialSwitch(context).apply {
-      text = t; setTextAppearance(M.style.TextAppearance_Material3_BodyLarge); setPadding(0, dp(8), 0, 0)
-      isChecked = prefs.getBoolean(key, true)
-      setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() } }, LinearLayout.LayoutParams(-1, -2))
-    text(about, M.style.TextAppearance_Material3_BodySmall, .7f)
+  private fun LinearLayout.toggle(t: Int, key: String) = MaterialSwitch(context).also {
+    it.setText(t); it.setTextAppearance(M.style.TextAppearance_Material3_BodyLarge)
+    it.isChecked = prefs.getBoolean(key, true)
+    it.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
+    addView(it, LinearLayout.LayoutParams(-1, dp(52)))
   }
 
   private fun LinearLayout.slider(t: String, key: String, def: Int, from: Int, to: Int, unit: String) {
@@ -53,16 +52,36 @@ class Settings : AppCompatActivity() {
       addOnChangeListener { _, v, _ -> label.text = "$t: ${v.toInt()}$unit"; prefs.edit().putInt(key, v.toInt()).apply() } })
   }
 
-  private fun LinearLayout.layouts(title: String, lang: String, names: List<String>) {
-    text(title, M.style.TextAppearance_Material3_BodyLarge)
-    val group = RadioGroup(context)
-    val chosen = prefs.getString("layout_$lang", "QWERTY")
-    names.forEach { name ->
-      group.addView(RadioButton(context).apply {
-        id = View.generateViewId(); text = name; isChecked = name == chosen
-        setOnClickListener { prefs.edit().putString("layout_$lang", name).apply() } }, LinearLayout.LayoutParams(-1, dp(48)))
+  /** One row per enabled language only; tap it to change that language's layout. */
+  private fun showLanguages(list: LinearLayout, vietnamese: View) {
+    val on = enabledLangs(this)
+    vietnamese.visibility = if ("vi" in on) View.VISIBLE else View.GONE
+    list.removeAllViews()
+    on.forEach { code ->
+      val name = LANGS.getValue(code)
+      val chosen = prefs.getString("layout_$code", "QWERTY")
+      list.button("$name  ·  $chosen", true) {
+        val names = Keys.layouts.keys.filter { code != "vi" || it != "Dvorak" }.toTypedArray()
+        MaterialAlertDialogBuilder(this).setTitle(getString(R.string.layout, name))
+          .setSingleChoiceItems(names, names.indexOf(chosen)) { dialog, i ->
+            prefs.edit().putString("layout_$code", names[i]).apply(); dialog.dismiss(); showLanguages(list, vietnamese) }
+          .show()
+      }
     }
-    addView(group)
+  }
+
+  private fun pickLanguages(list: LinearLayout, vietnamese: View) {
+    val codes = LANGS.keys.toList()
+    val on = enabledLangs(this)
+    val checked = BooleanArray(codes.size) { codes[it] in on }
+    MaterialAlertDialogBuilder(this).setTitle(R.string.languages)
+      .setMultiChoiceItems(LANGS.values.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+      .setNegativeButton(R.string.cancel, null)
+      .setPositiveButton(R.string.ok) { _, _ ->
+        val picked = codes.filterIndexed { i, _ -> checked[i] }.toSet()
+        if (picked.isNotEmpty()) prefs.edit().putStringSet("langs", picked).apply()
+        showLanguages(list, vietnamese) }
+      .show()
   }
 
   override fun onCreate(s: Bundle?) {
@@ -70,54 +89,45 @@ class Settings : AppCompatActivity() {
     super.onCreate(s)
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), dp(24)) }
     col.text("NheKey", M.style.TextAppearance_Material3_DisplaySmall)
-    col.text("Bàn phím đa ngôn ngữ gọn nhẹ, không dùng mạng", M.style.TextAppearance_Material3_BodyMedium, .7f)
-    col.card("Thiết lập") {
+    col.card(getString(R.string.setup)) {
       status = text("", M.style.TextAppearance_Material3_BodyMedium)
-      enable = button("Bật NheKey") { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-      choose = button("Chọn làm bàn phím") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+      enable = button(getString(R.string.enable)) { startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+      choose = button(getString(R.string.choose)) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
     }
-    col.card("Gõ thử") {
-      val field = TextInputLayout(context, null, M.attr.textInputOutlinedStyle).apply { hint = "Nhập ở đây để xem thay đổi" }
+    col.card(getString(R.string.try_title)) {
+      val field = TextInputLayout(context, null, M.attr.textInputOutlinedStyle).apply { hint = getString(R.string.try_hint) }
       field.addView(TextInputEditText(field.context))
       addView(field, LinearLayout.LayoutParams(-1, -2))
     }
-    col.card("Cách gõ") {
-      toggle("Vuốt để nhập từ", "Lướt ngón tay qua các chữ cái", "swipe")
-      toggle("Phím w thành ư", "Tắt nếu muốn w đứng một mình vẫn là w", "wu")
-      toggle("Hàng phím số", "Hiện dãy 0–9 phía trên chữ cái", "numbers")
-      toggle("Rung khi gõ", "Phản hồi nhẹ mỗi lần chạm phím", "vibrate")
+    val vietnamese = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    vietnamese.toggle(R.string.wu, "wu")
+    vietnamese.text(getString(R.string.wu_about), M.style.TextAppearance_Material3_BodySmall, .7f)
+    col.card(getString(R.string.languages)) {
+      val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+      addView(list)
+      button(getString(R.string.manage)) { pickLanguages(list, vietnamese) }
+      showLanguages(list, vietnamese)
     }
-    col.card("Ngôn ngữ") {
-      val on = prefs.getStringSet("langs", setOf("vi", "en"))!!.toMutableSet()
-      LANGS.forEach { (code, name) ->
-        addView(CheckBox(context).apply {
-          text = name; isChecked = code in on
-          setOnCheckedChangeListener { _, checked ->
-            if (checked) on.add(code) else on.remove(code)
-            prefs.edit().putStringSet("langs", HashSet(on)).apply() } }, LinearLayout.LayoutParams(-1, dp(48)))
-      }
+    col.card(getString(R.string.typing)) {
+      toggle(R.string.swipe, "swipe")
+      toggle(R.string.numbers, "numbers")
+      toggle(R.string.vibrate, "vibrate")
+      addView(vietnamese)
     }
-    col.card("Bố cục bàn phím") {
-      LANGS.forEach { (code, name) ->
-        val base = listOf("QWERTY", "AZERTY", "QWERTZ")
-        layouts(name, code, if (code == "vi") base else base + "Dvorak")
-      }
+    col.card(getString(R.string.size)) {
+      slider(getString(R.string.height), "height", 80, 65, 110, "%")
+      slider(getString(R.string.font), "font", 100, 80, 130, "%")
+      slider(getString(R.string.lift), "lift", 0, 0, 48, " dp")
     }
-    col.card("Kích thước") {
-      slider("Chiều cao", "height", 80, 65, 110, "%")
-      slider("Cỡ chữ", "font", 100, 80, 130, "%")
-      slider("Khoảng trống dưới", "lift", 0, 0, 48, " dp")
+    col.card(getString(R.string.privacy)) {
+      text(getString(R.string.privacy_about), M.style.TextAppearance_Material3_BodyMedium, .7f)
+      button(getString(R.string.clear_data), true) {
+        MaterialAlertDialogBuilder(this@Settings).setTitle(R.string.clear_q).setMessage(R.string.irreversible)
+          .setNegativeButton(R.string.cancel, null)
+          .setPositiveButton(R.string.delete) { _, _ -> getSharedPreferences("habit", 0).edit().clear().apply() }.show() }
     }
-    col.card("Riêng tư") {
-      text("Từ mới được học ngay trên máy, không học trong ô mật khẩu.", M.style.TextAppearance_Material3_BodyMedium, .7f)
-      button("Xoá dữ liệu đã học", true) {
-        MaterialAlertDialogBuilder(this@Settings).setTitle("Xoá dữ liệu đã học?").setMessage("Không thể hoàn tác.")
-          .setNegativeButton("Huỷ", null)
-          .setPositiveButton("Xoá") { _, _ -> getSharedPreferences("habit", 0).edit().clear().apply() }.show() }
-    }
-    col.card("Nguồn từ điển") {
-      text("Từ điển: Wikipedia (CC BY-SA 4.0), OpenSubtitles (opensubtitles.org) qua OPUS, Tatoeba (CC BY 2.0 FR).", M.style.TextAppearance_Material3_BodySmall)
-    }
+    col.text(getString(R.string.sources) + ": Wikipedia (CC BY-SA 4.0), OpenSubtitles (opensubtitles.org) / OPUS, Tatoeba (CC BY 2.0 FR).",
+      M.style.TextAppearance_Material3_BodySmall, .6f)
     setContentView(ScrollView(this).apply { fitsSystemWindows = true; clipToPadding = false; addView(col) })
   }
 
@@ -127,7 +137,7 @@ class Settings : AppCompatActivity() {
     val on = getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.packageName == packageName }
     val used = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
       ?.startsWith("$packageName/") == true
-    status.text = if (used) "Đã sẵn sàng. NheKey đang được dùng." else if (on) "Bước 2: chọn NheKey làm bàn phím." else "Bước 1: bật NheKey trong cài đặt."
+    status.setText(if (used) R.string.ready else if (on) R.string.step2 else R.string.step1)
     enable.visibility = if (on) View.GONE else View.VISIBLE
     choose.visibility = if (on && !used) View.VISIBLE else View.GONE
   }

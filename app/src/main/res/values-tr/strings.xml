@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Kurulum</string>
+  <string name="enable">NheKey’i etkinleştir</string>
+  <string name="choose">Klavye seç</string>
+  <string name="ready">Hazır. NheKey kullanılıyor.</string>
+  <string name="step1">1. adım: ayarlardan NheKey’i etkinleştirin.</string>
+  <string name="step2">2. adım: klavye olarak NheKey’i seçin.</string>
+  <string name="try_title">Deneyin</string>
+  <string name="try_hint">Değişiklikleri görmek için buraya yazın</string>
+  <string name="typing">Yazma</string>
+  <string name="swipe">Kaydırarak yazma</string>
+  <string name="wu">W tuşu ư yazar</string>
+  <string name="wu_about">Tek w harfi w kalsın diye kapatın</string>
+  <string name="numbers">Sayı satırı</string>
+  <string name="vibrate">Tuşa basınca titreşim</string>
+  <string name="languages">Diller</string>
+  <string name="manage">Dil ekle veya kaldır</string>
+  <string name="layout">%1$s düzeni</string>
+  <string name="ok">Tamam</string>
+  <string name="cancel">İptal</string>
+  <string name="size">Boyut</string>
+  <string name="height">Yükseklik</string>
+  <string name="font">Metin boyutu</string>
+  <string name="lift">Alt boşluk</string>
+  <string name="privacy">Gizlilik</string>
+  <string name="privacy_about">Yeni sözcükler yalnızca bu cihazda öğrenilir, parola alanlarında asla.</string>
+  <string name="clear_data">Öğrenilen verileri sil</string>
+  <string name="clear_q">Öğrenilen veriler silinsin mi\?</string>
+  <string name="irreversible">Bu işlem geri alınamaz.</string>
+  <string name="delete">Sil</string>
+  <string name="sources">Sözlükler</string>
+  <string name="no_image">Bu uygulama görsel kabul etmiyor</string>
+</resources>

@@ -1,0 +1,33 @@
+<resources>
+  <string name="setup">Instellen</string>
+  <string name="enable">NheKey inschakelen</string>
+  <string name="choose">Toetsenbord kiezen</string>
+  <string name="ready">Klaar. NheKey is in gebruik.</string>
+  <string name="step1">Stap 1: schakel NheKey in bij de instellingen.</string>
+  <string name="step2">Stap 2: kies NheKey als toetsenbord.</string>
+  <string name="try_title">Uitproberen</string>
+  <string name="try_hint">Typ hier om je wijzigingen te zien</string>
+  <string name="typing">Typen</string>
+  <string name="swipe">Veegtypen</string>
+  <string name="wu">W wordt ư</string>
+  <string name="wu_about">Zet uit om een losse w te houden</string>
+  <string name="numbers">Cijferrij</string>
+  <string name="vibrate">Trillen bij toetsaanslag</string>
+  <string name="languages">Talen</string>
+  <string name="manage">Talen toevoegen of verwijderen</string>
+  <string name="layout">Indeling: %1$s</string>
+  <string name="ok">OK</string>
+  <string name="cancel">Annuleren</string>
+  <string name="size">Grootte</string>
+  <string name="height">Hoogte</string>
+  <string name="font">Tekstgrootte</string>
+  <string name="lift">Ruimte onderaan</string>
+  <string name="privacy">Privacy</string>
+  <string name="privacy_about">Nieuwe woorden worden alleen op dit apparaat geleerd, nooit in wachtwoordvelden.</string>
+  <string name="clear_data">Geleerde gegevens wissen</string>
+  <string name="clear_q">Geleerde gegevens wissen\?</string>
+  <string name="irreversible">Dit kan niet ongedaan worden gemaakt.</string>
+  <string name="delete">Wissen</string>
+  <string name="sources">Woordenboeken</string>
+  <string name="no_image">Deze app accepteert geen afbeeldingen</string>
+</resources>
