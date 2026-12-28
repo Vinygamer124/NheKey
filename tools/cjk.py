@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Downloads open CJK data and writes app/src/main/assets/cjk_*.xz (lines: code<TAB>candidates)."""
-import io, json, lzma, math, pathlib, re, unicodedata, urllib.request, zipfile
+import http.client, io, json, lzma, math, pathlib, re, time, unicodedata, urllib.request, zipfile
 from collections import defaultdict
 
 OUT = pathlib.Path("app/src/main/assets")
@@ -10,9 +10,35 @@ STROKE = "https://raw.githubusercontent.com/rime/rime-stroke/master/stroke.dict.
 HANZI = "https://raw.githubusercontent.com/skishore/makemeahanzi/master/graphics.txt"
 MOZC = "https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss/dictionary%02d.txt"
 
+CACHE = pathlib.Path(".cjk-cache")
+
+def mirrors(url):
+    """The URL itself, then jsDelivr for GitHub raw files."""
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)", url)
+    return [url] + (["https://cdn.jsdelivr.net/gh/%s/%s@%s/%s" % m.groups()] if m else [])
+
 def get(url):
-    print("get", url)
-    return urllib.request.urlopen(url, timeout=120).read()
+    """Download with retries and a mirror; keeps a copy so later builds skip the network."""
+    saved = CACHE / url.rsplit("/", 1)[-1]
+    if saved.exists():
+        print("cached", url)
+        return saved.read_bytes()
+    error = None
+    for attempt in range(5):
+        for source in mirrors(url):
+            try:
+                print("get", source, flush=True)
+                data = urllib.request.urlopen(source, timeout=120).read()
+                CACHE.mkdir(exist_ok=True)
+                part = saved.with_name(saved.name + ".part")
+                part.write_bytes(data)
+                part.replace(saved)
+                return data
+            except (OSError, http.client.HTTPException) as e:
+                error = e
+                print("  failed:", e, flush=True)
+        if attempt < 4: time.sleep(10 * 2 ** attempt)
+    raise RuntimeError("cannot download " + url) from error
 
 INITIALS = dict(zip("b p m f d t n l g k h j q x zh ch sh r z c s".split(), "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ"))
 FINALS = dict(p.split(":") for p in (

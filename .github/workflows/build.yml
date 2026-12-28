@@ -30,6 +30,12 @@ jobs:
             gzip -cd "$f" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "app/src/main/assets/$(basename "$f" .roman.tsv.gz)_roman.xz"
           done
           du -ch app/src/main/assets/*.xz | tail -1
+      - name: Cache CJK source data
+        uses: actions/cache@v4
+        with:
+          path: .cjk-cache
+          key: cjk-${{ hashFiles('tools/cjk.py') }}
+          restore-keys: cjk-
       - name: Build Chinese and Japanese tables
         run: python3 tools/cjk.py
       - name: Get the handwriting model
