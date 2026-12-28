@@ -251,9 +251,19 @@ class Ime : InputMethodService() {
     translit() -> if (lang == "ur") Urdu.compose(raw) else Indic.compose(lang, raw)
     lang == "ta" && Keys.chosen(lang, prefs.getString("layout_ta", null)) == "Tamil" -> Indic.tamilKeys(raw)
     else -> raw }
+  /** The end of the composed Thai text that begins some dictionary word, cut at a word boundary. */
+  private fun thaiTail(): String {
+    val text = shown()
+    if (text.isEmpty() || !dict.ready("th")) return text
+    val words = java.text.BreakIterator.getWordInstance(java.util.Locale("th")).apply { setText(text) }
+    val cuts = generateSequence(words.first()) { words.next().takeIf { it != java.text.BreakIterator.DONE } }
+      .filter { it < text.length }.toList()
+    val starts = dict.prefixes("th")
+    return text.substring(cuts.firstOrNull { text.substring(it) in starts } ?: cuts.last())
+  }
   private fun refresh() {
     val id = ++ticket
-    if (lang in Cjk.LANGS) {
+    if (lang in Cjk.LANGS && lang != "ko") {
       val l = lang; val name = layoutName(); val q = if (cjk()) raw else ""; val drawn = ink.toList()
       bar = emptyList(); cands = emptyList()
       worker.execute {
@@ -265,10 +275,12 @@ class Ime : InputMethodService() {
       return
     }
     if (private || page == "pad") bar = emptyList() else {
-      val l = lang; val p = prev; val q = shown()
+      val l = lang; val p = prev; val typed = raw; val roman = translit()
+      val q = if (l == "th") thaiTail() else shown()
       worker.execute {
         if (id != ticket) return@execute // a newer key press replaced this one
-        val result = dict.suggest(l, p, q)
+        var result = dict.suggest(l, p, q)
+        if (roman && typed.isNotEmpty()) result = (dict.roman(l, typed, true) + q + result).distinct().take(3)
         main.post { if (id == ticket) { bar = result; if (::board.isInitialized) board.invalidate() } }
       }
     }
@@ -277,16 +289,18 @@ class Ime : InputMethodService() {
   private var keep = false // the user undid a correction: leave this word alone
   private fun commit(correct: Boolean = false) {
     if (raw.isEmpty()) return
-    if (lang in Cjk.LANGS) { currentInputConnection.finishComposingText(); raw = ""; last = ""; cands = emptyList(); return }
+    if (lang in Cjk.LANGS && lang != "ko") { currentInputConnection.finishComposingText(); raw = ""; last = ""; cands = emptyList(); return }
     var w = shown()
-    if (correct && !private && !keep && !glide) {
+    if (translit()) { // "nahi" becomes the most common word typed that way
+      if (correct && !keep) dict.roman(lang, raw).firstOrNull()?.let { w = it; currentInputConnection.setComposingText(w, 1) }
+    } else if (correct && !private && !keep && !glide && lang !in CASELESS) { // no auto-correct in these scripts
       dict.fix(lang, letters(), prev, raw, w) { if (lang == "vi") Telex.compose(it) else it }?.let {
         w = it; currentInputConnection.setComposingText(w, 1) }
     }
     keep = false
     currentInputConnection.finishComposingText()
     if (!private) dict.learn(lang, prev, w)
-    last = w; lastRaw = raw; prev = w; raw = ""
+    last = if (lang == "ko") "" else w; lastRaw = raw; prev = w; raw = ""
   }
   private fun glideWord(word: String) {
     val ic = currentInputConnection
@@ -301,6 +315,12 @@ class Ime : InputMethodService() {
   }
   private fun pick(w: String) {
     glide = false
+    if (lang == "th" && raw.isNotEmpty()) { // no spaces in Thai: replace only the word being typed
+      val typed = shown()
+      currentInputConnection.commitText(typed.dropLast(thaiTail().length) + w, 1)
+      if (!private) dict.learn(lang, prev, w)
+      prev = w; last = ""; raw = ""; shift = 0; refresh(); return
+    }
     val s = if (shift > 0 || shown().firstOrNull()?.isUpperCase() == true) cap(w, lang) else w
     currentInputConnection.commitText("$s ", 1)
     if (!private) dict.learn(lang, prev, s)
@@ -756,7 +776,7 @@ class Ime : InputMethodService() {
 
     /** Near a key edge, pick the neighbour if only it can still form a word. */
     private fun guess(k: Key, x: Float, y: Float): Key {
-      if (private || !dict.ready(lang) || page != "abc" || k.id.length != 1 || !k.id[0].isLetter()) return k
+      if (private || lang == "ko" || !dict.ready(lang) || page != "abc" || k.id.length != 1 || !k.id[0].isLetter()) return k
       if (kotlin.math.abs(x - k.r.centerX()) < k.r.width() * .25f && kotlin.math.abs(y - k.r.centerY()) < k.r.height() * .25f) return k
       val starts = dict.prefixes(lang)
       fun weight(c: String): Int {

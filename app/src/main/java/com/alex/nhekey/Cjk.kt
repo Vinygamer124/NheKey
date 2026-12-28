@@ -19,6 +19,20 @@ object Cjk {
   private val JOIN_V = pairs("ㅗㅏㅘ ㅗㅐㅙ ㅗㅣㅚ ㅜㅓㅝ ㅜㅔㅞ ㅜㅣㅟ ㅡㅣㅢ")
   private val JOIN_T = pairs("ㄱㅅㄳ ㄴㅈㄵ ㄴㅎㄶ ㄹㄱㄺ ㄹㅁㄻ ㄹㅂㄼ ㄹㅅㄽ ㄹㅌㄾ ㄹㅍㄿ ㄹㅎㅀ ㅂㅅㅄ")
 
+  /** The single jamo a Korean word is typed with; compound vowels and tails are split. */
+  fun jamo(s: String): String {
+    val out = StringBuilder()
+    fun add(c: Char) {
+      val pair = JOIN_V.entries.firstOrNull { it.value == c }?.key ?: JOIN_T.entries.firstOrNull { it.value == c }?.key
+      if (pair != null) pair.forEach(::add) else out.append(c)
+    }
+    for (c in s) if (c in '\uAC00'..'\uD7A3') {
+      val n = c - '\uAC00'
+      add(LEADS[n / 588]); add(VOWELS[n % 588 / 28]); if (n % 28 > 0) add(TAILS[n % 28])
+    } else add(c)
+    return out.toString()
+  }
+
   /** Builds syllable blocks from single jamo. */
   fun hangul(jamo: String): String {
     val out = StringBuilder(); var l = -1; var v = -1; var t = 0

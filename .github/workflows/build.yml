@@ -23,7 +23,11 @@ jobs:
           for f in dict/*.bin; do
             out=app/src/main/assets/$(basename "$f" .bin).xz
             # -9, with a 4 MiB dictionary (larger than any file) so phones do not need 64 MiB to unpack
-            xz -c -T1 --lzma2=preset=9,dict=4MiB "$f" > "$out"
+            # some dictionaries are stored gzipped; -f passes plain files through unchanged
+            gzip -cdf "$f" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "$out"
+          done
+          for f in dict/roman/*.roman.tsv.gz; do
+            gzip -cd "$f" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "app/src/main/assets/$(basename "$f" .roman.tsv.gz)_roman.xz"
           done
           du -ch app/src/main/assets/*.xz | tail -1
       - name: Build Chinese and Japanese tables

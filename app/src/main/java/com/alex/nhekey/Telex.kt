@@ -9,7 +9,8 @@ object Telex {
   private val MARKS = Regex("\\p{Mn}")
   // Cyrillic й and ї are letters of their own, so only the long-press variants are folded.
   // Hebrew, Arabic, Indic and Thai text is kept whole: stripping marks would break words.
-  fun bare(s: String) = if (s.any { it in '\u0590'..'\u0E7F' || it >= '\u1100' }) s
+  fun bare(s: String) = if (s.any { it in '\uAC00'..'\uD7A3' || it in 'ㄱ'..'ㅣ' }) Cjk.jamo(s)
+    else if (s.any { it in '\u0590'..'\u0E7F' || it >= '\u1100' }) s
     else if (s.any { it in '\u0400'..'\u04FF' }) s.replace('ё', 'е').replace('ґ', 'г').replace('ѝ', 'и')
     else Normalizer.normalize(s, Normalizer.Form.NFD)
     .replace(MARKS, "").replace('đ', 'd').replace('Đ', 'D').replace('ı', 'i').replace('ł', 'l').replace('Ł', 'L')

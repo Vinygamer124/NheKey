@@ -32,6 +32,11 @@ The workflow runs `python3 tools/cjk.py`, which downloads [Unihan](https://www.u
 [Make Me a Hanzi](https://github.com/skishore/makemeahanzi) graphics (Arphic Public License) and the
 [Mozc](https://github.com/google/mozc) open-source dictionary (BSD and others). Check each licence before distributing.
 
+## Dictionaries for other scripts
+`dict/` also holds ru, uk, bg, sr, sr-latn, el, he, fa, ur, hi, bn, ar, ta, ko and th (gzipped), and `dict/roman/`
+the Latin spellings for hi, bn and ta. Sources: Wikimedia (CC BY-SA 4.0), OpenSubtitles via OPUS, Tatoeba (CC BY 2.0 FR),
+CC-100; spell-checked against LibreOffice dictionaries, each under its own licence.
+
 ## Font
 SF Pro Display is Apple's proprietary font, and its license does not permit use in Android apps.
 Replace `assets/sf.ttf` with an open font such as Inter before distributing publicly.

@@ -26,6 +26,19 @@ class Dict(private val ctx: Context) {
       }
     }
   }
+  private val romans = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+  /** Native words for a Latin spelling (hi, bn, ta). With [load] false it never blocks. */
+  fun roman(l: String, typed: String, load: Boolean = false): List<String> {
+    val table = romans[l] ?: if (!load) return emptyList() else romans.computeIfAbsent(l) {
+      HashMap<String, String>(100000).also { m ->
+        if ("${l}_roman.xz" in ctx.assets.list("").orEmpty())
+          XZInputStream(ctx.assets.open("${l}_roman.xz")).bufferedReader().forEachLine {
+            m[it.substringBefore('\t')] = it.substringAfter('\t') }
+      }
+    }
+    return (table[typed] ?: table[typed.lowercase()])?.split(' ').orEmpty()
+  }
+
   private val starts = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
   /** True once [l] is fully loaded. Never blocks, so the UI thread can ask. */
   fun ready(l: String) = starts.containsKey(l)
@@ -107,13 +120,15 @@ class Dict(private val ctx: Context) {
     val mineTwo = triples["t:$l:$two"].orEmpty()
     // Two-word context (typed, then bundled) ranks ahead of the one-word list.
     val next = (mineTwo + (contexts["$l:$two"] ?: emptyList()) + (d[p]?.next ?: emptyList())).distinct()
-    val plain = Telex.bare(q) == q
+    // Korean is matched jamo by jamo, so a half-typed syllable still finds its word.
+    val plain = l == "ko" || Telex.bare(q) == q
+    val wanted = if (l == "ko") Telex.bare(q) else q
     fun score(w: String): Double {
       val i = next.indexOf(w)
       return ln(1.0 + (d[w]?.freq ?: 0)) + (if (i >= 0) maxOf(12 - i, 1) else 0) + 4 * habit(l, p, w) + count(l, w)
     }
     val pool = if (q.isEmpty()) next + mine(l).filter { habit(l, p, it) > 0 }
-      else d.entries.filter { if (plain) it.value.bare.startsWith(q) else it.key.startsWith(q) }.map { it.key } +
+      else d.entries.filter { if (plain) it.value.bare.startsWith(wanted) else it.key.startsWith(q) }.map { it.key } +
         mine(l).filter { Telex.bare(it).startsWith(Telex.bare(q)) }
     val best = ArrayList<Pair<String, Double>>(4)
     for (w in pool.toHashSet()) {
