@@ -78,6 +78,54 @@ class Settings : AppCompatActivity() {
     }
   }
 
+  /** Shows the real keyboard (NheKey must be the chosen one) with a handle that resizes it live. */
+  private fun showResize() {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+    val field = android.widget.EditText(this).apply { hint = "Gõ thử ở đây" }
+    fun label() = "⇕  Kéo lên hoặc xuống  ·  ${prefs.getInt("height", 80)}%"
+    val handle = TextView(this).apply { text = label(); gravity = android.view.Gravity.CENTER; textSize = 16f }
+    var startY = 0f; var start = 80
+    handle.setOnTouchListener { v, e ->
+      if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+        startY = e.rawY; start = prefs.getInt("height", 80); v.parent.requestDisallowInterceptTouchEvent(true)
+      } else if (e.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+        // The keyboard is about 310 dp tall at 100 %, so the top edge follows the finger.
+        val value = (start + (startY - e.rawY) / resources.displayMetrics.density / 3.1f).toInt().coerceIn(65, 110)
+        if (value != prefs.getInt("height", 80)) { prefs.edit().putInt("height", value).apply(); handle.text = label() }
+      }
+      true
+    }
+    box.addView(handle, LinearLayout.LayoutParams(-1, dp(56))); box.addView(field)
+    val dialog = MaterialAlertDialogBuilder(this).setView(box).setPositiveButton("Xong", null)
+      .setOnDismissListener { recreate() }.create()
+    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+      android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    dialog.show(); field.requestFocus()
+  }
+
+  private fun setShortcut(short: String, long: String) {
+    val kept = prefs.getString("short", "")!!.lines().filter { '=' in it && it.substringBefore('=') != short }
+    prefs.edit().putString("short", (kept + "$short=$long").joinToString("\n")).apply()
+  }
+
+  private fun showShortcuts() {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+    fun field(hint: String) = android.widget.EditText(this).also { it.hint = hint; it.isSingleLine = true; box.addView(it) }
+    val short = field("Viết tắt (vd: sv)"); val long = field("Thay bằng (vd: sinh viên)")
+    val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    fun fill() {
+      list.removeAllViews()
+      shortcuts(prefs).toSortedMap().forEach { (k, v) -> list.button("$k → $v  ✕", true) { setShortcut(k, ""); fill() } }
+    }
+    box.button("Thêm") {
+      val k = short.text.toString().trim().lowercase(); val v = long.text.toString().trim()
+      if (k.isNotEmpty() && v.isNotEmpty() && '=' !in k && ' ' !in k) { setShortcut(k, v); short.setText(""); long.setText(""); fill() }
+    }
+    box.addView(list); fill()
+    MaterialAlertDialogBuilder(this).setTitle("Từ viết tắt").setView(android.widget.ScrollView(this).apply { addView(box) })
+      .setPositiveButton("Xong", null).show()
+  }
+
   /** One row per enabled language only; tap it to change that language's layout. */
   private fun showLanguages(list: LinearLayout, vietnamese: View) {
     val on = enabledLangs(this)
@@ -87,11 +135,16 @@ class Settings : AppCompatActivity() {
       val name = LANGS.getValue(code)
       val chosen = Keys.chosen(code, prefs.getString("layout_$code", null))
       list.button("$name  ·  $chosen", true) {
-        val names = Keys.of(code).keys.toTypedArray()
-        MaterialAlertDialogBuilder(this).setTitle(getString(R.string.layout, name))
-          .setSingleChoiceItems(names, names.indexOf(chosen)) { dialog, i ->
-            prefs.edit().putString("layout_$code", names[i]).apply(); dialog.dismiss(); showLanguages(list, vietnamese) }
-          .show()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(getString(R.string.layout, name))
+          .setView(android.widget.ScrollView(this).apply { addView(box) }).create()
+        Keys.of(code).forEach { (layout, rows) ->
+          val pick = { prefs.edit().putString("layout_$code", layout).apply(); dialog.dismiss(); showLanguages(list, vietnamese) }
+          box.button(if (layout == chosen) "✓ $layout" else layout, layout != chosen, pick)
+          box.addView(Preview(this, rows).apply { setOnClickListener { pick() } },
+            LinearLayout.LayoutParams(-1, dp(if (rows.size == 4) 148 else 118)).apply { bottomMargin = dp(16) })
+        }
+        dialog.show()
       }
     }
   }
@@ -136,6 +189,7 @@ class Settings : AppCompatActivity() {
     }
     col.card(getString(R.string.typing)) {
       toggle(R.string.swipe, "swipe")
+      toggle(R.string.expand, "expand")
       toggle(R.string.numbers, "numbers")
       toggle(R.string.vibrate, "vibrate")
       addView(vietnamese)
@@ -154,15 +208,13 @@ class Settings : AppCompatActivity() {
     }
     col.card(getString(R.string.size)) {
       slider(getString(R.string.height), "height", 80, 65, 110, "%")
+      button("Kéo để chỉnh trên bàn phím thật", true) { showResize() }
       slider(getString(R.string.font), "font", 100, 80, 130, "%")
       slider(getString(R.string.lift), "lift", 0, 0, 48, " dp")
     }
-    col.card(getString(R.string.privacy)) {
-      text(getString(R.string.privacy_about), M.style.TextAppearance_Material3_BodyMedium, .7f)
-      button(getString(R.string.clear_data), true) {
-        MaterialAlertDialogBuilder(this@Settings).setTitle(R.string.clear_q).setMessage(R.string.irreversible)
-          .setNegativeButton(R.string.cancel, null)
-          .setPositiveButton(R.string.delete) { _, _ -> getSharedPreferences("habit", 0).edit().clear().apply() }.show() }
+    col.card("Từ viết tắt") {
+      text("Gõ từ viết tắt rồi nhấn cách. Chạm một mục để xóa.", M.style.TextAppearance_Material3_BodyMedium, .7f)
+      button("Thêm và xem danh sách") { showShortcuts() }
     }
     col.text(getString(R.string.sources) + ": Wikipedia (CC BY-SA 4.0), OpenSubtitles (opensubtitles.org) / OPUS, Tatoeba (CC BY 2.0 FR).",
       M.style.TextAppearance_Material3_BodySmall, .6f)

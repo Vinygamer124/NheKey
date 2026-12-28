@@ -25,9 +25,16 @@ private const val MAX_CLIPS = 20
 /** Keys drawn as one ligature glyph that type two letters. */
 private val LIGATURES = mapOf("ﻻ" to "لا", "ﻷ" to "لأ", "ﻹ" to "لإ", "ﻵ" to "لآ")
 /** Long-press on the number row gives the native digit. */
+/** Built-in abbreviations plus the user's own; an empty value removes one. */
+internal fun shortcuts(prefs: android.content.SharedPreferences): Map<String, String> =
+  (SHORT + prefs.getString("short", "")!!.lines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') })
+    .filterValues { it.isNotEmpty() }
+private val SHORT = mapOf("ko" to "không", "k" to "không", "dc" to "được", "đc" to "được", "vs" to "với", "ntn" to "như thế nào",
+  "bt" to "bình thường", "mn" to "mọi người", "ng" to "người", "tttm" to "trung tâm thương mại", "hs" to "học sinh", "gv" to "giáo viên", "sn" to "sinh nhật")
 private fun digits(native: String) = native.indices.associate { '0' + it to native[it].toString() }
 /** Long-press letters per language, most common first. */
 private val ACCENTS = mapOf(
+  "vi" to mapOf('a' to "ăâáàảãạ", 'e' to "êéèẻẽẹ", 'd' to "đ", 'o' to "ôơóòỏõọ", 'u' to "ưúùủũụ", 'i' to "íìỉĩị", 'y' to "ýỳỷỹỵ"),
   "ru" to mapOf('е' to "ё", 'ь' to "ъ"),
   "uk" to mapOf('г' to "ґ", 'ь' to "ʼ"),
   "bg" to mapOf('и' to "ѝ"),
@@ -120,7 +127,11 @@ class Ime : InputMethodService() {
       }
     }
   }
-  private fun add(entry: String) = save((listOf(entry) + history).distinct().take(MAX_CLIPS))
+  private val pins get() = prefs.getStringSet("pins", emptySet())!!
+  private fun add(entry: String) = save((listOf(entry) + history).distinct().filterIndexed { i, e -> i < MAX_CLIPS || e in pins })
+  /** Pinned entries come first. */
+  private fun clips() = history.sortedByDescending { it in pins }
+  private fun togglePin(entry: String) { prefs.edit().putStringSet("pins", if (entry in pins) pins - entry else pins + entry).apply() }
   private fun save(list: List<String>) {
     history = list
     prefs.edit().putString("clips", list.joinToString("\u0001")).apply()
@@ -155,8 +166,13 @@ class Ime : InputMethodService() {
     val first = lang
     worker.execute { dict.prefixes(first) } // others load when first switched to
     clipboard.addPrimaryClipChangedListener(clipListener)
+    prefs.registerOnSharedPreferenceChangeListener(sizeListener)
   }
-  override fun onDestroy() { clipboard.removePrimaryClipChangedListener(clipListener); worker.shutdown(); super.onDestroy() }
+  // Kept in a field: SharedPreferences only holds listeners weakly.
+  private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    if ((key == "height" || key == "lift") && ::board.isInitialized) { board.requestLayout(); board.invalidate() }
+  }
+  override fun onDestroy() { prefs.unregisterOnSharedPreferenceChangeListener(sizeListener); clipboard.removePrimaryClipChangedListener(clipListener); worker.shutdown(); super.onDestroy() }
   override fun onCreateInputView(): View = Board(this).also { board = it }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
@@ -232,7 +248,7 @@ class Ime : InputMethodService() {
       id == "del" && ink.isNotEmpty() -> ink.removeAt(ink.lastIndex)
       id == "del" && raw.isNotEmpty() -> { raw = raw.dropLast(1).trimEnd('|'); compose() }
       id == "space" && name == "천지인" && raw.isNotEmpty() && !raw.endsWith("|") -> raw += "|"
-      id == "space" && lang != "ko" && (raw.isNotEmpty() || ink.isNotEmpty()) -> {
+      id == "space" && (lang != "ko" && raw.isNotEmpty() || ink.isNotEmpty()) -> {
         // Handwriting is never matched on the UI thread: space takes what is already shown.
         val first = if (ink.isNotEmpty()) cands else Cjk.candidates(this, lang, name, raw)
         if (first.isNotEmpty()) { choose(first[0]); return true }
@@ -304,6 +320,7 @@ class Ime : InputMethodService() {
         if (id != ticket) return@execute // a newer key press replaced this one
         var result = dict.suggest(l, p, q)
         if (roman && typed.isNotEmpty()) result = (dict.roman(l, typed, true) + q + result).distinct().take(3)
+        if (l == "vi") shortcuts(prefs)[typed.lowercase()]?.let { result = (listOf(it) + result).distinct().take(3) }
         main.post { if (id == ticket) { bar = result; if (::board.isInitialized) board.invalidate() } }
       }
     }
@@ -314,7 +331,10 @@ class Ime : InputMethodService() {
     if (raw.isEmpty()) return
     if (lang in Cjk.LANGS && lang != "ko") { currentInputConnection.finishComposingText(); raw = ""; last = ""; cands = emptyList(); return }
     var w = shown()
-    if (translit()) { // "nahi" becomes the most common word typed that way
+    val long = if (correct && !private && !keep && lang == "vi" && prefs.getBoolean("expand", true)) shortcuts(prefs).let { it[w.lowercase()] ?: it[raw.lowercase()] } else null
+    if (long != null) {
+      w = if (raw[0].isUpperCase()) cap(long, lang) else long; currentInputConnection.setComposingText(w, 1)
+    } else if (translit()) { // "nahi" becomes the most common word typed that way
       if (correct && !keep) dict.roman(lang, raw).firstOrNull()?.let { w = it; currentInputConnection.setComposingText(w, 1) }
     } else if (correct && !private && !keep && !glide && lang !in CASELESS) { // no auto-correct in these scripts
       dict.fix(lang, letters(), prev, raw, w) { if (lang == "vi") Telex.compose(it) else it }?.let {
@@ -402,7 +422,10 @@ class Ime : InputMethodService() {
       "s:all", "s:copy", "s:cut", "s:paste" -> { commit(); last = ""; prev = ""; selecting = false
         ic.performContextMenuAction(when (id) { "s:all" -> android.R.id.selectAll; "s:copy" -> android.R.id.copy
           "s:cut" -> android.R.id.cut; else -> android.R.id.paste }) }
-      "clipclear" -> save(emptyList())
+      "clipclear" -> save(history.filter { it in pins })
+      "\uE000" -> { commit(); page = "emoji" }
+      "\uE001" -> press("m:settings")
+      "\uE002" -> prefs.edit().putInt("onehand", if (prefs.getInt("onehand", 0) == 0) 2 else 0).apply()
       "123", "#+=", "abc", "emoji", "pad" -> { commit(); if (id == "emoji" && ::board.isInitialized) board.resetScroll(); page = id }
       "oh:swap" -> prefs.edit().putInt("onehand", if (prefs.getInt("onehand", 0) == 1) 2 else 1).apply()
       "oh:off" -> prefs.edit().putInt("onehand", 0).apply()
@@ -465,11 +488,31 @@ class Ime : InputMethodService() {
     private var repeatId = "del"
     private val repeat = object : Runnable { override fun run() { press(repeatId); postDelayed(this, 60) } }
     private val thumbs = HashMap<String, Bitmap?>()
-    private val clipRow get() = 56 * d * h
+    private val clipRow get() = 88 * d * h
+    private var held: String? = null
+    private val longClip = Runnable {
+      if (inGrid && !scrolled) clipAt(pressX, pressY)?.let { held = it; scrolled = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate() }
+    }
+    private fun tapClip(x: Float, y: Float) {
+      val entry = clipAt(x, y); val open = held; held = null
+      if (open == null) entry?.let(::pasteClip)
+      else if (entry == open) { // upper half pins, lower half deletes
+        if ((y - gridTop + scroll) % clipRow < clipRow / 2) togglePin(open)
+        else { if (open in pins) togglePin(open); save(history - open) }
+      }
+      invalidate()
+    }
     private fun thumb(name: String) = thumbs.getOrPut(name) {
       BitmapFactory.decodeFile(File(clipDir, name).path, BitmapFactory.Options().apply { inSampleSize = 8 }) }
-    private fun clipAt(y: Float) = history.getOrNull(((y - gridTop + scroll) / clipRow).toInt())
-    private val longComma = Runnable { down = null; press("emoji"); invalidate() }
+    private fun clipAt(x: Float, y: Float) = clips().getOrNull(((y - gridTop + scroll) / clipRow).toInt() * 2 + if (x > width / 2) 1 else 0)
+    private val longComma = Runnable {
+      down?.let { k ->
+        alts = "\uE000\uE001\uE002"; alt = 0; altLeft = k.r.left.coerceIn(0f, maxOf(0f, width - altWidth * 3)); altTop = k.r.top - 50 * d
+        down = null; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate()
+      }
+    }
+    private var dragged = false; private var dragX = 0f; private var dragY = 0f
     private var alts = ""; private var alt = 0; private var altLeft = 0f; private var altTop = 0f
     private val altWidth get() = 40 * d
     private val longLetter = Runnable {
@@ -499,8 +542,25 @@ class Ime : InputMethodService() {
     }
     private var writing = false
     private val trace = Path()
-    private fun inPad(x: Float, y: Float) = page == "abc" && handwriting() && x < keys.firstOrNull { it.id == "del" }?.r?.left ?: 0f &&
-      y > (52 + numbers) * d * h && y < (210 + numbers) * d * h
+    /** Ink may start anywhere above the bottom row except on delete, the candidate bar included. */
+    private fun inPad(x: Float, y: Float): Boolean {
+      if (page != "abc" || !handwriting() || y >= (210 + numbers) * d * h) return false
+      if (y < 48 * d * h) return x >= 48 * d && x <= width - 48 * d // menu and mic stay buttons
+      return keys.firstOrNull { it.id == "del" }?.r?.contains(x, y) != true
+    }
+    /** A tap on the middle of the top bar: a candidate, the clipboard or a suggestion. */
+    private fun barTap(x: Float) {
+      val paste = clip
+      if (cands.isNotEmpty()) {
+        val slot = ((x - 48 * d) * 6 / (width - 96 * d)).toInt()
+        val from = if (candPage * 5 < cands.size) candPage * 5 else 0
+        if (slot >= 5 && cands.size > 5) candPage = if ((candPage + 1) * 5 < cands.size) candPage + 1 else 0
+        else cands.getOrNull(from + slot)?.let(::choose)
+      }
+      else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
+        prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
+      else bar.getOrNull(((x - 48 * d) * 3 / (width - 96 * d)).toInt())?.let(::pick)
+    }
     private var shownPage = "abc"; private var anim = 1f; private var fromPanel = false
     private var flashId = ""; private var flashAt = 0L
     private val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
@@ -535,7 +595,7 @@ class Ime : InputMethodService() {
     override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(wSpec), ((266 + numbers) * d * h + lift).toInt() + inset)
 
     fun resetScroll() { scroll = 0f; scroller.forceFinished(true) }
-    private fun maxScroll() = maxOf(0f, (if (page == "clips") history.size * clipRow
+    private fun maxScroll() = maxOf(0f, (if (page == "clips") (history.size + 1) / 2 * clipRow
       else (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h) - (gridBottom - gridTop))
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
@@ -666,14 +726,34 @@ class Ime : InputMethodService() {
           if (history.isEmpty()) text(strings.noClips, width / 2f, 120 * d * h, 14f, Color.GRAY)
           scroll = scroll.coerceIn(0f, maxScroll())
           c.save(); c.clipRect(0f, gridTop, width.toFloat(), gridBottom)
-          history.forEachIndexed { i, entry ->
-            val top = gridTop + i * clipRow - scroll
+          clips().forEachIndexed { i, entry ->
+            val top = gridTop + i / 2 * clipRow - scroll
             if (top < gridBottom && top + clipRow > gridTop) {
-              p.color = face; c.drawRoundRect(4 * d, top + 3 * d, width - 4 * d, top + clipRow - 3 * d, 9 * d, 9 * d, p)
-              if (entry[0] == IMAGE) thumb(entry.substring(1))?.let {
-                val tall = clipRow - 14 * d; val wide = minOf(width - 24 * d, tall * it.width / it.height)
-                c.drawBitmap(it, null, RectF((width - wide) / 2, top + 7 * d, (width + wide) / 2, top + 7 * d + tall), p) }
-              else text(entry.take(80).replace('\n', ' ').let { if (it.length > 36) it.take(36) + "…" else it }, width / 2f, top + clipRow / 2, 14f)
+              val card = RectF(i % 2 * width / 2f + 4 * d, top + 3 * d, (i % 2 + 1) * width / 2f - 4 * d, top + clipRow - 3 * d)
+              p.color = face; c.drawRoundRect(card, 14 * d, 14 * d, p)
+              c.save(); c.clipPath(Path().apply { addRoundRect(card, 14 * d, 14 * d, Path.Direction.CW) })
+              if (entry == held) {
+                text(if (entry in pins) (if (lang == "vi") "Bỏ ghim" else "Unpin") else (if (lang == "vi") "Ghim" else "Pin"), card.centerX(), top + clipRow * .28f, 15f, accent)
+                text(if (lang == "vi") "Xóa" else "Delete", card.centerX(), top + clipRow * .72f, 15f, 0xFFFF6B6B.toInt())
+              } else if (entry[0] == IMAGE) thumb(entry.substring(1))?.let {
+                val scale = maxOf(card.width() / it.width, card.height() / it.height)
+                val bw = it.width * scale / 2; val bh = it.height * scale / 2
+                c.drawBitmap(it, null, RectF(card.centerX() - bw, card.centerY() - bh, card.centerX() + bw, card.centerY() + bh), p)
+              } else {
+                p.textAlign = Paint.Align.LEFT; p.textSize = 13 * d * fs; p.color = ink
+                var rest = entry.take(200).replace('\n', ' ')
+                var line = 0
+                while (rest.isNotEmpty() && line < 3) {
+                  val n = maxOf(1, p.breakText(rest, true, card.width() - 20 * d, null))
+                  val cut = if (n < rest.length) rest.lastIndexOf(' ', n).takeIf { it > 0 } ?: n else n
+                  val part = rest.take(cut); rest = rest.drop(cut).trimStart()
+                  c.drawText(if (line == 2 && rest.isNotEmpty()) part.dropLast(1) + "…" else part, card.left + 10 * d, card.top + 20 * d * h + line * 19 * d * h, p)
+                  line++
+                }
+                p.textAlign = Paint.Align.CENTER
+              }
+              if (entry in pins) { p.color = accent; c.drawCircle(card.right - 9 * d, card.top + 9 * d, 3.5f * d, p) }
+              c.restore()
             }
           }
           c.restore()
@@ -748,17 +828,18 @@ class Ime : InputMethodService() {
         p.style = Paint.Style.FILL
       }
       if (flash > 0f) postInvalidateOnAnimation()
-      down?.takeIf { alts.isEmpty() && !swiping && page == "abc" && it.id.length == 1 && isWordChar(it.id[0]) }?.let {
+      down?.takeIf { alts.isEmpty() && !swiping && !dragged && page !in PANELS && page != "emoji" && it.id.length == 1 }?.let {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(it.r.left - 8 * d, it.r.top - 50 * d, it.r.right + 8 * d, it.r.top, 12 * d, 12 * d, p); p.clearShadowLayer()
-        text(if (shift > 0) label(it.id).uppercase(loc(lang)) else label(it.id), it.r.centerX(), it.r.top - 25 * d, 34f) }
+        text(if (page != "abc") it.id else if (shift > 0) label(it.id).uppercase(loc(lang)) else label(punct(lang, it.id)), it.r.centerX(), it.r.top - 25 * d, 34f) }
       if (alts.isNotEmpty()) {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
         c.drawRoundRect(altLeft, altTop, altLeft + altWidth * alts.length, altTop + 48 * d, 12 * d, 12 * d, p); p.clearShadowLayer()
         alts.forEachIndexed { i, ch ->
           val x = altLeft + altWidth * i
           if (i == alt) { p.color = accent; c.drawRoundRect(x + 2 * d, altTop + 3 * d, x + altWidth - 2 * d, altTop + 45 * d, 9 * d, 9 * d, p) }
-          text(cased(ch), x + altWidth / 2, altTop + 24 * d, 24f, if (i == alt) Color.WHITE else ink) }
+          if (ch >= '\uE000' && ch <= '\uE002') icon(c, listOf("emoji", "m:settings", "s:right")[ch - '\uE000'], x + altWidth / 2, altTop + 24 * d, if (i == alt) Color.WHITE else ink)
+          else text(cased(ch), x + altWidth / 2, altTop + 24 * d, 24f, if (i == alt) Color.WHITE else ink) }
       }
       if (tones.isNotEmpty()) {
         p.color = face; p.setShadowLayer(8 * d, 0f, 2 * d, 0x55000000)
@@ -856,9 +937,9 @@ class Ime : InputMethodService() {
       val i = e.actionIndex; val x = e.getX(i); val y = e.getY(i)
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-          removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(repeat); tones = emptyList()
-          down?.let { if (!repeats(it.id)) press(if (alts.isEmpty()) it.id else alts[alt].toString()) }
-          alts = "" // fast two-thumb typing
+          removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(longClip); removeCallbacks(repeat); tones = emptyList()
+          down?.let { if (!repeats(it.id) && !dragged) press(if (alts.isEmpty()) it.id else alts[alt].toString()) }
+          alts = ""; dragged = false; dragX = x; dragY = y // fast two-thumb typing
           down = null; swiping = false; inGrid = false; micArmed = false; path.clear(); path.add(x to y)
           if (writing) { writing = false }
           if (inPad(x, y)) { writing = true; owner = e.getPointerId(i)
@@ -866,21 +947,12 @@ class Ime : InputMethodService() {
           } else if ((page == "emoji" || page == "clips") && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
-            pressX = x; pressY = y; if (page == "emoji") postDelayed(longEmoji, 350)
+            pressX = x; pressY = y; if (page == "emoji") postDelayed(longEmoji, 350) else postDelayed(longClip, 400)
           } else if (page != "emoji" && y < 48 * d * h) {
-            val paste = clip
             if (x < 48 * d) press(if (page in PANELS) "abc" else "menu")
             else if (page in PANELS) Unit
             else if (x > width - 48 * d) { micArmed = true; owner = e.getPointerId(i) } // opens on release
-            else if (cands.isNotEmpty()) {
-              val slot = ((x - 48 * d) * 6 / (width - 96 * d)).toInt()
-              val from = if (candPage * 5 < cands.size) candPage * 5 else 0
-              if (slot >= 5 && cands.size > 5) candPage = if ((candPage + 1) * 5 < cands.size) candPage + 1 else 0
-              else cands.getOrNull(from + slot)?.let(::choose)
-            }
-            else if (paste != null && raw.isEmpty()) { commit(); currentInputConnection.commitText(paste, 1); clip = null
-              prefs.edit().putLong("pasted", getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L).apply(); refresh() }
-            else bar.getOrNull(((x - 48 * d) * 3 / (width - 96 * d)).toInt())?.let(::pick)
+            else barTap(x)
           } else {
             // Fingers land below the spot the eye aims at, so read letter rows a little higher.
             val ty = if (page == "abc" && y < (214 + numbers) * d * h) y - 5 * d * h else y
@@ -903,13 +975,23 @@ class Ime : InputMethodService() {
               path.add(e.getX(at) to e.getY(at))
             }
           }
+          else if (k?.id == "space" && at >= 0) {
+            val dx = e.getX(at) - dragX; val dy = e.getY(at) - dragY
+            val across = kotlin.math.abs(dx) > kotlin.math.abs(dy)
+            if (kotlin.math.abs(if (across) dx else dy) > (if (across) 12 else 24) * d) {
+              if (!dragged) { commit(); dragged = true; last = ""; prev = ""; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+              move(if (across) { if (dx < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT }
+                else if (dy < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
+              dragX = e.getX(at); dragY = e.getY(at); invalidate()
+            }
+          }
           else if (alts.isNotEmpty()) {
             if (at >= 0) alt = ((e.getX(at) - altLeft) / altWidth).toInt().coerceIn(0, alts.length - 1)
           } else if (tones.isNotEmpty()) {
             tone = ((e.x - toneLeft) / toneWidth).toInt().coerceIn(0, tones.size - 1)
           } else if (inGrid) {
             velocity?.addMovement(e)
-            if (kotlin.math.abs(e.y - startY) > 8 * d) { scrolled = true; removeCallbacks(longEmoji) }
+            if (kotlin.math.abs(e.y - startY) > 8 * d) { scrolled = true; removeCallbacks(longEmoji); removeCallbacks(longClip) }
             if (scrolled) scroll = (scroll + lastY - e.y).coerceIn(0f, maxScroll())
             lastY = e.y
           } else if (e.findPointerIndex(owner) >= 0 && k != null && page == "abc" && !private && k.id.length == 1 && k.id[0].isLetter() && lang !in CASELESS && prefs.getBoolean("swipe", true)) {
@@ -921,11 +1003,16 @@ class Ime : InputMethodService() {
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
           if (!inGrid && e.getPointerId(i) != owner) return true // an earlier finger, already typed
-          removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji)
+          removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(longClip)
           val k = down; down = null
           if (k != null && page in PANELS) { flashId = k.id; flashAt = android.os.SystemClock.uptimeMillis() }
           if (writing) {
-            writing = false; this@Ime.ink.add(path.toList()); path.clear(); candPage = 0; refresh()
+            writing = false
+            val (sx, sy) = path[0]
+            // Started on the bar and never travelled: that was a tap, not a stroke.
+            if (sy < 48 * d * h && path.all { kotlin.math.hypot(it.first - sx, it.second - sy) < 10 * d }) {
+              path.clear(); barTap(sx); if (this@Ime.ink.isNotEmpty()) refresh()
+            } else { this@Ime.ink.add(path.toList()); path.clear(); candPage = 0; refresh() }
           } else if (tones.isNotEmpty()) {
             val chosen = tones[tone]; tones = emptyList(); inGrid = false
             velocity?.recycle(); velocity = null; typeEmoji(chosen)
@@ -935,7 +1022,7 @@ class Ime : InputMethodService() {
             micArmed = false; if (x > width - 48 * d && y < 48 * d * h) press("mic")
           } else if (inGrid) {
             inGrid = false
-            if (!scrolled) { if (page == "clips") clipAt(y)?.let(::pasteClip) else emojiAt(x, y)?.let(::typeEmoji) } else velocity?.let {
+            if (!scrolled) { if (page == "clips") tapClip(x, y) else emojiAt(x, y)?.let(::typeEmoji) } else velocity?.let {
               it.computeCurrentVelocity(1000)
               scroller.fling(0, scroll.toInt(), 0, -it.yVelocity.toInt(), 0, 0, 0, maxScroll().toInt()) }
             velocity?.recycle(); velocity = null
@@ -946,9 +1033,10 @@ class Ime : InputMethodService() {
             if (found.isNotEmpty()) { glideWord(found[0]); ticket++; bar = found }
           } else if (k != null && k.id.startsWith("tab")) {
             tab = k.id.substring(3).substringBefore(':').toInt(); scroll = 0f; scroller.forceFinished(true)
-          } else if (k != null && !repeats(k.id)) press(k.id)
+          } else if (dragged) { dragged = false; refresh() }
+          else if (k != null && !repeats(k.id)) press(k.id)
         }
-        MotionEvent.ACTION_CANCEL -> { writing = false; removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); tones = emptyList(); alts = ""; down = null; swiping = false; inGrid = false; micArmed = false }
+        MotionEvent.ACTION_CANCEL -> { writing = false; removeCallbacks(repeat); removeCallbacks(longComma); removeCallbacks(longPad); removeCallbacks(longLetter); removeCallbacks(longEmoji); removeCallbacks(longClip); tones = emptyList(); alts = ""; down = null; swiping = false; inGrid = false; micArmed = false }
       }
       invalidate(); return true
     }

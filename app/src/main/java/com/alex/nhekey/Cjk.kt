@@ -255,7 +255,22 @@ object Cjk {
   }
 
   /** Loads the handwriting data ahead of the first stroke. Call off the UI thread. */
-  fun prepare(ctx: Context, lang: String) { loadGlyphs(ctx); rank(ctx, lang) }
+  fun prepare(ctx: Context, lang: String) { val chinese = lang.startsWith("zh"); if (net(ctx) == null && chinese) loadGlyphs(ctx); if (chinese) rank(ctx, lang) }
+
+  private var net: HandNet? = null
+  private var netChecked = false
+  /** The trained model, mapped from the APK, or null when the build has no hand.bin. */
+  @Synchronized private fun net(ctx: Context): HandNet? {
+    if (!netChecked) {
+      netChecked = true
+      net = runCatching {
+        ctx.assets.openFd("hand.bin").use { fd ->
+          fd.createInputStream().use { HandNet(it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length)) }
+        }
+      }.getOrNull()
+    }
+    return net
+  }
 
   /** Average distance from each point of [a] to the closest point of [b]. */
   private fun chamfer(a: FloatArray, b: FloatArray): Float {
@@ -276,8 +291,21 @@ object Cjk {
 
   fun recognise(ctx: Context, lang: String, ink: List<List<Pair<Float, Float>>>): List<Cand> {
     if (ink.isEmpty() || ink.all { it.size < 2 }) return emptyList()
+    val chinese = lang.startsWith("zh")
+    val rank = if (chinese) rank(ctx, lang) else emptyMap()
+    net(ctx)?.let { model ->
+      val bit = when (lang) { "ja" -> 2; "ko" -> 4; else -> 1 }
+      val strokes = ink.filter { it.size > 1 }.map { s -> FloatArray(s.size * 2) { if (it % 2 == 0) s[it / 2].first else s[it / 2].second } }
+      val scores = model.scores(strokes.toTypedArray())
+      return (0 until model.classes).asSequence()
+        .filter { model.has(it, bit) }
+        .map { model.text(it) to it }
+        .filter { rank.isEmpty() || it.first in rank }
+        .map { (text, i) -> text to scores[i] - .15f * kotlin.math.ln(1f + (rank[text] ?: 0)) }
+        .sortedByDescending { it.second }.take(20).map { Cand(it.first, 0) }.toList()
+    }
+    if (!chinese) return emptyList() // the old matcher only has Chinese characters
     val mine = shape(ink.filter { it.size > 1 })
-    val rank = rank(ctx, lang)
     // Cheap first pass on where the ink lies, then the point-by-point comparison on the best few hundred.
     return loadGlyphs(ctx).asSequence()
       .filter { (rank.isEmpty() || it.text in rank) && kotlin.math.abs(it.shape.strokes - mine.strokes) <= 6 }

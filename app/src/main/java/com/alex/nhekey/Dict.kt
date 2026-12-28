@@ -57,7 +57,7 @@ class Dict(private val ctx: Context) {
   fun fix(l: String, rows: List<String>, prev: String, raw: String, shown: String, compose: (String) -> String): String? {
     if (!ready(l)) return null
     val d = words(l); val w = shown.lowercase(loc(l))
-    if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 3) return null
+    if (raw.length < 2 || raw.drop(1).any(Char::isUpperCase) || count(l, w) >= 2) return null
     val own = d[w]?.freq ?: 0
     if (l != "vi" && l != "en") { // put back missing accents: "tambien" -> "también"
       val accented = d.entries.filter { it.value.bare == w && it.key != w }.maxByOrNull { it.value.freq }
@@ -82,7 +82,7 @@ class Dict(private val ctx: Context) {
   private fun habit(l: String, p: String, w: String) = prefs.getInt("b:$l:$p $w", 0)
   private val learned = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
   private fun mine(l: String): Set<String> = learned.computeIfAbsent(l) {
-    newSet().apply { prefs.all.keys.filter { it.startsWith("u:$l:") }.map { it.substring(3 + l.length) }.filterTo(this) { count(l, it) >= 3 } }
+    newSet().apply { prefs.all.keys.filter { it.startsWith("u:$l:") }.map { it.substring(3 + l.length) }.filterTo(this) { count(l, it) >= 2 } }
   }
   private fun newSet(): MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
   /** "t:lang:two words" -> next words. Read from disk once, then kept in memory. */
@@ -111,7 +111,7 @@ class Dict(private val ctx: Context) {
       prefs.edit().putBoolean("$context $w", true).apply()
       triples.computeIfAbsent(context) { newSet() }.add(w)
     }
-    learned.computeIfPresent(l) { _, set -> if (count(l, w) >= 3) set.add(w) else set.remove(w); set }
+    learned.computeIfPresent(l) { _, set -> if (count(l, w) >= 2) set.add(w) else set.remove(w); set }
   }
 
   fun suggest(l: String, prev: String, prefix: String): List<String> {
@@ -216,10 +216,12 @@ object Keys {
     "ko" to linkedMapOf(
       "두벌식 (2-set)" to listOf("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", "ㅋㅌㅊㅍㅠㅜㅡ"),
       "천지인" to listOf("ㅣㆍㅡ", "ㄱㄴㄷ", "ㅂㅅㅈㅇ"),
-      "단모음" to listOf("ㅂㅈㄷㄱㅅㅗㅐㅔ", "ㅁㄴㅇㄹㅎㅓㅏㅣ", "ㅋㅌㅊㅍㅜㅡ")),
+      "단모음" to listOf("ㅂㅈㄷㄱㅅㅗㅐㅔ", "ㅁㄴㅇㄹㅎㅓㅏㅣ", "ㅋㅌㅊㅍㅜㅡ"),
+      "Handwriting" to listOf("", "", "")),
     "ja" to linkedMapOf(
       "QWERTY Romaji" to layouts.getValue("QWERTY"),
-      "Kana" to listOf("ぬふあうえおやゆよわほへ", "たていすかんなにらせ゛を", "ちとしはきくまのりれけむ", "つさそひこみもねるめろー")),
+      "Kana" to listOf("ぬふあうえおやゆよわほへ", "たていすかんなにらせ゛を", "ちとしはきくまのりれけむ", "つさそひこみもねるめろー"),
+      "Handwriting" to listOf("", "", "")),
     "zh-hans" to linkedMapOf(
       "Pinyin" to layouts.getValue("QWERTY"),
       "Stroke" to listOf("一丨丿", "丶乙", ""),

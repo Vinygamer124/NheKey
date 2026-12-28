@@ -32,6 +32,10 @@ jobs:
           du -ch app/src/main/assets/*.xz | tail -1
       - name: Build Chinese and Japanese tables
         run: python3 tools/cjk.py
+      - name: Get the handwriting model
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository_owner }}/NheKey-hand/releases/latest/download/hand.bin" \
+            -o app/src/main/assets/hand.bin || echo "::warning::no hand.bin yet, building without it"
       - run: gradle :app:assembleRelease
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
