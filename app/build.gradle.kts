@@ -12,4 +12,4 @@ android {
   compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
   kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation("com.google.android.material:material:1.12.0"); implementation("org.tukaani:xz:1.10") }
+dependencies { implementation("com.google.android.material:material:1.12.0"); implementation("org.tukaani:xz:1.10"); implementation("androidx.autofill:autofill:1.1.0") }

@@ -170,13 +170,102 @@ class Ime : InputMethodService() {
   }
   // Kept in a field: SharedPreferences only holds listeners weakly.
   private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-    if ((key == "height" || key == "lift") && ::board.isInitialized) { board.requestLayout(); board.invalidate() }
+    if (key == "float") setInputView(onCreateInputView())
+    else if ((key == "height" || key == "lift") && ::board.isInitialized) { board.requestLayout(); board.invalidate() }
   }
   override fun onDestroy() { prefs.unregisterOnSharedPreferenceChangeListener(sizeListener); clipboard.removePrimaryClipChangedListener(clipListener); worker.shutdown(); super.onDestroy() }
-  override fun onCreateInputView(): View = Board(this).also { board = it }
+  private var panel: View? = null
+  private var fills: View? = null
+  private var fillRow: android.widget.LinearLayout? = null
+  private fun hideFills() { fills?.visibility = View.GONE; fillRow?.removeAllViews() }
+
+  @androidx.annotation.RequiresApi(30)
+  override fun onCreateInlineSuggestionsRequest(extras: android.os.Bundle): android.view.inputmethod.InlineSuggestionsRequest {
+    val styles = androidx.autofill.inline.UiVersions.newStylesBuilder()
+      .addStyle(androidx.autofill.inline.v1.InlineSuggestionUi.newStyleBuilder().build()).build()
+    val d = resources.displayMetrics.density
+    val spec = android.widget.inline.InlinePresentationSpec.Builder(
+      android.util.Size((64 * d).toInt(), (32 * d).toInt()), android.util.Size((240 * d).toInt(), (40 * d).toInt())).setStyle(styles).build()
+    return android.view.inputmethod.InlineSuggestionsRequest.Builder(listOf(spec)).setMaxSuggestionCount(4).build()
+  }
+
+  @androidx.annotation.RequiresApi(30)
+  override fun onInlineSuggestionsResponse(response: android.view.inputmethod.InlineSuggestionsResponse): Boolean {
+    hideFills()
+    val row = fillRow ?: return false
+    val height = (40 * resources.displayMetrics.density).toInt()
+    val found = response.inlineSuggestions
+    // Views arrive one by one; keep the order the autofill service chose.
+    val slots = found.map { android.widget.FrameLayout(this).also { slot -> row.addView(slot) } }
+    found.forEachIndexed { i, s ->
+      s.inflate(this, android.util.Size(-2, height), mainExecutor) { view -> if (view != null) slots[i].addView(view) }
+    }
+    if (found.isNotEmpty()) { fills?.setBackgroundColor(Look.board(this, prefs)); fills?.visibility = View.VISIBLE }
+    return found.isNotEmpty()
+  }
+  private val floating get() = prefs.getBoolean("float", false)
+  override fun onCreateInputView(): View {
+    val letters = Board(this).also { board = it }
+    val screenDp = resources.displayMetrics.density
+    val row = android.widget.LinearLayout(this)
+    val strip = android.widget.HorizontalScrollView(this).apply { addView(row); visibility = View.GONE; isHorizontalScrollBarEnabled = false }
+    fills = strip; fillRow = row
+    val keys = android.widget.FrameLayout(this).apply {
+      addView(letters)
+      addView(strip, android.widget.FrameLayout.LayoutParams(-1, (48 * screenDp).toInt()).apply {
+        leftMargin = (48 * screenDp).toInt(); rightMargin = leftMargin })
+    }
+    panel = null
+    if (!floating) return keys
+    val screen = resources.displayMetrics
+    val wide = (minOf(screen.widthPixels, screen.heightPixels) * .84f).toInt()
+    val tall = (screen.heightPixels * .9f).toInt()
+    // A drag handle under the keys; the cross at its right end docks the keyboard again.
+    val handle = android.widget.TextView(this).apply {
+      text = "━━━━          ✕"; gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+      setPadding(0, 0, (16 * screen.density).toInt(), 0); setTextColor(Color.WHITE); setBackgroundColor(0xFF3A3B3F.toInt())
+    }
+    val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
+      addView(keys, android.widget.LinearLayout.LayoutParams(-1, -2))
+      addView(handle, android.widget.LinearLayout.LayoutParams(-1, (34 * screen.density).toInt())) }
+    fun place(x: Float, y: Float) {
+      box.translationX = x.coerceIn(0f, maxOf(0f, (screen.widthPixels - wide).toFloat()))
+      box.translationY = y.coerceIn(-maxOf(0f, (tall - box.height).toFloat()), 0f)
+      box.requestLayout()
+    }
+    var fromX = 0f; var fromY = 0f
+    handle.setOnTouchListener { v, e ->
+      if (e.actionMasked == MotionEvent.ACTION_DOWN) { fromX = e.rawX - box.translationX; fromY = e.rawY - box.translationY }
+      else if (e.actionMasked == MotionEvent.ACTION_MOVE) place(e.rawX - fromX, e.rawY - fromY)
+      else if (e.actionMasked == MotionEvent.ACTION_UP) {
+        if (e.x > v.width - 56 * screen.density) prefs.edit().putBoolean("float", false).apply()
+        else prefs.edit().putFloat("fx", box.translationX).putFloat("fy", box.translationY).apply()
+      }
+      true
+    }
+    panel = box
+    return object : android.widget.FrameLayout(this) {
+      override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(tall, MeasureSpec.EXACTLY))
+    }.apply {
+      addView(box, android.widget.FrameLayout.LayoutParams(wide, -2, android.view.Gravity.BOTTOM or android.view.Gravity.START))
+      box.post { place(prefs.getFloat("fx", screen.widthPixels * .08f), prefs.getFloat("fy", -80 * screen.density)) }
+    }
+  }
+  override fun onEvaluateFullscreenMode() = !floating && super.onEvaluateFullscreenMode()
+  /** While floating, the app keeps its full size and only the panel takes touches. */
+  override fun onComputeInsets(out: android.inputmethodservice.InputMethodService.Insets) {
+    super.onComputeInsets(out)
+    val box = panel ?: return
+    val at = IntArray(2); box.getLocationInWindow(at)
+    val bottom = window.window!!.decorView.height
+    out.contentTopInsets = bottom; out.visibleTopInsets = bottom
+    out.touchableInsets = android.inputmethodservice.InputMethodService.Insets.TOUCHABLE_INSETS_REGION
+    out.touchableRegion.set(at[0], at[1], at[0] + box.width, at[1] + box.height)
+  }
 
   override fun onStartInputView(e: EditorInfo, restarting: Boolean) {
     raw = ""; prev = ""; last = ""; glide = false; ink.clear(); cands = emptyList()
+    if (!restarting) hideFills()
     Telex.wToU = prefs.getBoolean("wu", true)
     val now = currentLang() // the enabled set may have changed in Settings
     if (now != lang) { lang = now; worker.execute { dict.prefixes(now) } }
@@ -392,6 +481,7 @@ class Ime : InputMethodService() {
 
   private fun press(id: String) {
     val ic = currentInputConnection ?: return
+    hideFills()
     if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
     autoSpace = false
     if (lang in Cjk.LANGS && page == "abc") {
@@ -425,6 +515,7 @@ class Ime : InputMethodService() {
       "clipclear" -> save(history.filter { it in pins })
       "\uE000" -> { commit(); page = "emoji" }
       "\uE001" -> press("m:settings")
+      "\uE003" -> { commit(); val on = !floating; board.post { prefs.edit().putBoolean("float", on).apply() } }
       "\uE002" -> prefs.edit().putInt("onehand", if (prefs.getInt("onehand", 0) == 0) 2 else 0).apply()
       "123", "#+=", "abc", "emoji", "pad" -> { commit(); if (id == "emoji" && ::board.isInitialized) board.resetScroll(); page = id }
       "oh:swap" -> prefs.edit().putInt("onehand", if (prefs.getInt("onehand", 0) == 1) 2 else 1).apply()
@@ -508,7 +599,7 @@ class Ime : InputMethodService() {
     private fun clipAt(x: Float, y: Float) = clips().getOrNull(((y - gridTop + scroll) / clipRow).toInt() * 2 + if (x > width / 2) 1 else 0)
     private val longComma = Runnable {
       down?.let { k ->
-        alts = "\uE000\uE001\uE002"; alt = 0; altLeft = k.r.left.coerceIn(0f, maxOf(0f, width - altWidth * 3)); altTop = k.r.top - 50 * d
+        alts = "\uE000\uE001\uE002\uE003"; alt = 0; altLeft = k.r.left.coerceIn(0f, maxOf(0f, width - altWidth * 4)); altTop = k.r.top - 50 * d
         down = null; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); invalidate()
       }
     }
@@ -599,11 +690,22 @@ class Ime : InputMethodService() {
       else (Emoji.list(tab, recent).size + 7) / 8 * 46 * d * h) - (gridBottom - gridTop))
     override fun computeScroll() { if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); invalidate() } }
 
+    private var oneSide = 0; private var shownSide = 2; private var open = 0f
+    private val slide = android.animation.ValueAnimator().apply {
+      duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
+      addUpdateListener { open = it.animatedValue as Float; invalidate() }
+    }
     private fun layout() {
       val full = width / d; val out = ArrayList<Key>(); val n = numbers
       val typing = page !in PANELS && page != "emoji"
       val side = if (typing) prefs.getInt("onehand", 0) else 0 // 1 = left hand, 2 = right hand
-      val w = if (side != 0) full * .82f else full
+      if (side != oneSide) {
+        oneSide = side
+        if (side != 0) shownSide = side
+        slide.cancel(); slide.setFloatValues(open, if (side != 0) 1f else 0f); slide.start()
+      }
+      if (!typing) { slide.cancel(); open = 0f; oneSide = 0 }
+      val w = full * (1f - .18f * open)
       fun add(id: String, x: Float, y: Float, kw: Float, kh: Float = 48f) =
         out.add(Key(id, RectF(x * d, y * d * h, (x + kw) * d, (y + kh) * d * h)))
       fun row(s: String, y: Float, kw: Float, kh: Float = 48f) {
@@ -663,7 +765,7 @@ class Ime : InputMethodService() {
           bottom("abc") }
       }
       // Split: squeeze each half and open a gap in the middle. Space is cut in two.
-      if (typing && page != "pad" && side == 0 && prefs.getBoolean("split", false)) {
+      if (typing && page != "pad" && side == 0 && prefs.getBoolean("split", false) && resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
         val gap = width * .16f; val scale = (width - gap) / width; val middle = width / 2f
         val halves = ArrayList<Key>()
         for (k in out) {
@@ -674,11 +776,11 @@ class Ime : InputMethodService() {
         }
         keys = halves; return
       }
-      if (side != 0) {
+      if (open > 0f) {
         val strip = full - w
-        if (side == 2) out.forEach { it.r.offset(strip * d, 0f) }
-        val x = if (side == 1) w + 4 else 4f
-        add("oh:swap", x, 80f, strip - 8, 56f); add("oh:off", x, 150f, strip - 8, 56f)
+        if (shownSide == 2) out.forEach { it.r.offset(strip * d, 0f) }
+        val x = if (shownSide == 1) w + 4 else strip - full * .18f + 4
+        val bw = full * .18f - 8; add("oh:swap", x, 80f, bw, 56f); add("oh:off", x, 150f, bw, 56f)
       }
       keys = out
     }
@@ -838,7 +940,7 @@ class Ime : InputMethodService() {
         alts.forEachIndexed { i, ch ->
           val x = altLeft + altWidth * i
           if (i == alt) { p.color = accent; c.drawRoundRect(x + 2 * d, altTop + 3 * d, x + altWidth - 2 * d, altTop + 45 * d, 9 * d, 9 * d, p) }
-          if (ch >= '\uE000' && ch <= '\uE002') icon(c, listOf("emoji", "m:settings", "s:right")[ch - '\uE000'], x + altWidth / 2, altTop + 24 * d, if (i == alt) Color.WHITE else ink)
+          if (ch >= '\uE000' && ch <= '\uE003') icon(c, listOf("emoji", "m:settings", "s:right", "s:all")[ch - '\uE000'], x + altWidth / 2, altTop + 24 * d, if (i == alt) Color.WHITE else ink)
           else text(cased(ch), x + altWidth / 2, altTop + 24 * d, 24f, if (i == alt) Color.WHITE else ink) }
       }
       if (tones.isNotEmpty()) {
