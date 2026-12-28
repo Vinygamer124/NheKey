@@ -108,6 +108,8 @@ def chinese():
             if all(z): zy["".join(z)][word] = n
         for c, code in stroke_codes:
             if keep(c): st[code][c] = score(c)
+        with lzma.open(OUT / f"cjk_rank_{script}.xz", "wt", encoding="utf-8") as f:
+            f.write("\n".join(sorted((c for c in reading if keep(c)), key=lambda c: (-score(c), c))))
         write("py_" + script, py)
         write("st_" + script, st)
         if script == "t":
@@ -137,12 +139,13 @@ def handwriting():
         xs = [x for s in strokes for x, _ in s]; ys = [y for s in strokes for _, y in s]
         size = max(max(xs) - min(xs), max(ys) - min(ys), 1)
         cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-        nums = []
+        out = []
         for s in strokes:
-            for t in (0, .5, 1):
-                x, y = point_at(s, t)
-                nums += [round((x - cx) / size * 200), round((y - cy) / size * 200)]
-        lines.append(d["character"] + "\t" + ",".join(map(str, nums)))
+            length = sum(math.dist(a, b) for a, b in zip(s, s[1:]))
+            steps = max(2, round(length / size * 12))  # enough points to keep corners and hooks
+            pts = [point_at(s, k / steps) for k in range(steps + 1)]
+            out.append(",".join(f"{round((x - cx) / size * 200)},{round((y - cy) / size * 200)}" for x, y in pts))
+        lines.append(d["character"] + "\t" + ";".join(out))
     with lzma.open(OUT / "cjk_hand.xz", "wt", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print("hand", len(lines))

@@ -204,34 +204,90 @@ object Cjk {
   }
 
   // ---------- Handwriting ----------
-  private class Glyph(val text: String, val points: IntArray)
-  private var glyphs: Map<Int, List<Glyph>>? = null
+  // The whole drawing is compared as a cloud of points, so stroke order, direction and joined strokes matter little.
+  private const val N = 64
+  private const val CELLS = 5
+  private class Shape(val cloud: FloatArray, val grid: FloatArray, val strokes: Int)
+  private class Glyph(val text: String, val shape: Shape)
+  private var glyphs: List<Glyph>? = null
+  private val ranks = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
 
-  @Synchronized private fun glyphs(ctx: Context): Map<Int, List<Glyph>> = glyphs ?: lines(ctx, "hand").map { line ->
-    Glyph(line.substringBefore('\t'), line.substringAfter('\t').split(',').map(String::toInt).toIntArray())
-  }.groupBy { it.points.size / 6 }.also { glyphs = it }
-
-  /** Matches strokes by count, order and the start, middle and end of each. */
-  fun recognise(ctx: Context, ink: List<List<Pair<Float, Float>>>): List<Cand> {
-    if (ink.isEmpty()) return emptyList()
-    val xs = ink.flatten().map { it.first }; val ys = ink.flatten().map { it.second }
-    val size = maxOf(xs.max() - xs.min(), ys.max() - ys.min(), 1f)
-    val cx = (xs.max() + xs.min()) / 2; val cy = (ys.max() + ys.min()) / 2
-    val mine = FloatArray(ink.size * 6)
-    ink.forEachIndexed { s, stroke ->
-      val lengths = stroke.zipWithNext { a, b -> hypot(a.first - b.first, a.second - b.second) }
-      val total = lengths.sum()
-      var i = 0; var done = 0f
-      while (i < lengths.size - 1 && done + lengths[i] < total / 2) done += lengths[i++]
-      listOf(stroke.first(), stroke[minOf(i + 1, stroke.size - 1)], stroke.last()).forEachIndexed { k, p ->
-        mine[s * 6 + k * 2] = (p.first - cx) / size * 200
-        mine[s * 6 + k * 2 + 1] = (p.second - cy) / size * 200
-      }
+  /** N points spread evenly along the ink: x, y and the line's angle (doubled, so direction is ignored). */
+  private fun shape(ink: List<List<Pair<Float, Float>>>): Shape {
+    var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE; var top = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
+    for (s in ink) for ((x, y) in s) { left = minOf(left, x); right = maxOf(right, x); top = minOf(top, y); bottom = maxOf(bottom, y) }
+    val size = maxOf(right - left, bottom - top, 1f); val cx = (left + right) / 2; val cy = (top + bottom) / 2
+    var total = 0f
+    for (s in ink) for (i in 1 until s.size) total += hypot(s[i].first - s[i - 1].first, s[i].second - s[i - 1].second)
+    val step = maxOf(total / N, 0.001f)
+    val cloud = FloatArray(N * 4); val grid = FloatArray(CELLS * CELLS)
+    var n = 0; var next = step / 2; var walked = 0f
+    fun emit(x: Float, y: Float, cos: Float, sin: Float) {
+      val px = (x - cx) / size; val py = (y - cy) / size
+      cloud[n * 4] = px; cloud[n * 4 + 1] = py; cloud[n * 4 + 2] = cos; cloud[n * 4 + 3] = sin; n++
+      val col = ((px + .5f) * CELLS).toInt().coerceIn(0, CELLS - 1); val row = ((py + .5f) * CELLS).toInt().coerceIn(0, CELLS - 1)
+      grid[row * CELLS + col] += 1f / N
     }
-    return glyphs(ctx)[ink.size].orEmpty().map { g ->
-      var error = 0f
-      for (i in mine.indices step 2) error += hypot(mine[i] - g.points[i], mine[i + 1] - g.points[i + 1])
-      g.text to error
-    }.sortedBy { it.second }.take(20).map { Cand(it.first, 0) }
+    for (s in ink) for (i in 1 until s.size) {
+      val dx = s[i].first - s[i - 1].first; val dy = s[i].second - s[i - 1].second; val len = hypot(dx, dy)
+      if (len <= 0f) continue
+      val cos = (dx * dx - dy * dy) / (len * len); val sin = 2 * dx * dy / (len * len)
+      while (n < N && next <= walked + len) {
+        val t = (next - walked) / len
+        emit(s[i - 1].first + dx * t, s[i - 1].second + dy * t, cos, sin); next += step
+      }
+      walked += len
+    }
+    while (n < N) { val p = ink.last().last(); emit(p.first, p.second, 0f, 0f) }
+    return Shape(cloud, grid, ink.size)
+  }
+
+  @Synchronized private fun loadGlyphs(ctx: Context): List<Glyph> = glyphs ?: lines(ctx, "hand").map { line ->
+    val strokes = line.substringAfter('\t').split(';').map { s ->
+      val v = s.split(',')
+      List(v.size / 2) { v[it * 2].toFloat() to v[it * 2 + 1].toFloat() }
+    }
+    Glyph(line.substringBefore('\t'), shape(strokes))
+  }.also { glyphs = it }
+
+  private fun rank(ctx: Context, lang: String) = ranks.computeIfAbsent(if (lang == "zh-hans") "rank_s" else "rank_t") { name ->
+    lines(ctx, name).withIndex().associate { it.value to it.index }
+  }
+
+  /** Loads the handwriting data ahead of the first stroke. Call off the UI thread. */
+  fun prepare(ctx: Context, lang: String) { loadGlyphs(ctx); rank(ctx, lang) }
+
+  /** Average distance from each point of [a] to the closest point of [b]. */
+  private fun chamfer(a: FloatArray, b: FloatArray): Float {
+    var sum = 0f
+    for (i in 0 until N * 4 step 4) {
+      var best = Float.MAX_VALUE
+      for (j in 0 until N * 4 step 4) {
+        val dx = a[i] - b[j]; val dy = a[i + 1] - b[j + 1]; var d = dx * dx + dy * dy
+        if (d >= best) continue
+        val c = a[i + 2] - b[j + 2]; val s = a[i + 3] - b[j + 3]
+        d += (c * c + s * s) * .012f
+        if (d < best) best = d
+      }
+      sum += kotlin.math.sqrt(best)
+    }
+    return sum / N
+  }
+
+  fun recognise(ctx: Context, lang: String, ink: List<List<Pair<Float, Float>>>): List<Cand> {
+    if (ink.isEmpty() || ink.all { it.size < 2 }) return emptyList()
+    val mine = shape(ink.filter { it.size > 1 })
+    val rank = rank(ctx, lang)
+    // Cheap first pass on where the ink lies, then the point-by-point comparison on the best few hundred.
+    return loadGlyphs(ctx).asSequence()
+      .filter { (rank.isEmpty() || it.text in rank) && kotlin.math.abs(it.shape.strokes - mine.strokes) <= 6 }
+      .map { g -> var e = 0f; for (i in mine.grid.indices) e += kotlin.math.abs(mine.grid[i] - g.shape.grid[i]); g to e }
+      .sortedBy { it.second }.take(700)
+      .map { (g, _) ->
+        val score = (chamfer(mine.cloud, g.shape.cloud) + chamfer(g.shape.cloud, mine.cloud)) / 2 +
+          .004f * kotlin.math.abs(g.shape.strokes - mine.strokes) + // a hint only, strokes often get joined
+          .0025f * kotlin.math.ln(1f + (rank[g.text] ?: 0)) // common characters first
+        g.text to score
+      }.sortedBy { it.second }.take(20).map { Cand(it.first, 0) }.toList()
   }
 }

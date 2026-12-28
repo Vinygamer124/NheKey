@@ -79,6 +79,9 @@ class Ime : InputMethodService() {
   private var autoSpace = false; private var glide = false; private var gap = false; private var lastRaw = ""; private var bar = listOf<String>(); private var clip: String? = null
 
   private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+  /** Handwriting has its own thread so loading and matching never wait behind dictionaries. */
+  private val pen = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private var recognising: Runnable? = null
   private val main = android.os.Handler(android.os.Looper.getMainLooper())
   @Volatile private var ticket = 0
   private var selecting = false; private var secretField = false
@@ -230,8 +233,10 @@ class Ime : InputMethodService() {
       id == "del" && raw.isNotEmpty() -> { raw = raw.dropLast(1).trimEnd('|'); compose() }
       id == "space" && name == "천지인" && raw.isNotEmpty() && !raw.endsWith("|") -> raw += "|"
       id == "space" && lang != "ko" && (raw.isNotEmpty() || ink.isNotEmpty()) -> {
-        val first = if (ink.isNotEmpty()) Cjk.recognise(this, ink) else Cjk.candidates(this, lang, name, raw)
-        if (first.isEmpty()) { commit(); ink.clear() } else { choose(first[0]); return true }
+        // Handwriting is never matched on the UI thread: space takes what is already shown.
+        val first = if (ink.isNotEmpty()) cands else Cjk.candidates(this, lang, name, raw)
+        if (first.isNotEmpty()) { choose(first[0]); return true }
+        if (ink.isEmpty()) commit()
       }
       id == "゛" -> { raw = Cjk.vary(raw); compose() }
       id.length == 1 && letters().any { id in it } -> {
@@ -263,12 +268,30 @@ class Ime : InputMethodService() {
   }
   private fun refresh() {
     val id = ++ticket
+    recognising?.let(main::removeCallbacks)
+    if (handwriting()) {
+      val l = lang; val drawn = ink.toList()
+      bar = emptyList()
+      if (drawn.isEmpty()) { cands = emptyList(); pen.execute { Cjk.prepare(this, l) } }
+      else {
+        // Wait for a short pause; the previous candidates stay up meanwhile.
+        recognising = Runnable {
+          pen.execute {
+            if (id != ticket) return@execute
+            val found = Cjk.recognise(this, l, drawn)
+            main.post { if (id == ticket) { cands = found; if (::board.isInitialized) board.invalidate() } }
+          }
+        }.also { main.postDelayed(it, 220) }
+      }
+      if (::board.isInitialized) board.invalidate()
+      return
+    }
     if (lang in Cjk.LANGS && lang != "ko") {
-      val l = lang; val name = layoutName(); val q = if (cjk()) raw else ""; val drawn = ink.toList()
+      val l = lang; val name = layoutName(); val q = if (cjk()) raw else ""
       bar = emptyList(); cands = emptyList()
       worker.execute {
         if (id != ticket) return@execute
-        val found = if (drawn.isNotEmpty()) Cjk.recognise(this, drawn) else Cjk.candidates(this, l, name, q)
+        val found = Cjk.candidates(this, l, name, q)
         main.post { if (id == ticket) { cands = found; if (::board.isInitialized) board.invalidate() } }
       }
       if (::board.isInitialized) board.invalidate()
@@ -327,6 +350,26 @@ class Ime : InputMethodService() {
     prev = s; last = ""; raw = ""; shift = 0; autoSpace = true; autoCaps(); refresh()
   }
 
+  /**
+   * The cursor sits at the end of a Vietnamese word that is no longer being composed (after deleting,
+   * a comma that was removed, or tapping back into it): take it back so tone keys still apply.
+   */
+  private fun resumeWord() {
+    if (lang != "vi" || private || page != "abc" || hasSelection) return
+    val ic = currentInputConnection ?: return
+    val before = ic.getTextBeforeCursor(16, 0)?.toString() ?: return
+    val word = before.takeLastWhile { isWordChar(it) }
+    if (word.isEmpty() || word.length > 10) return // 10 covers decomposed text too
+    if (ic.getTextAfterCursor(1, 0)?.firstOrNull()?.let(::isWordChar) == true) return // inside a word
+    val composed = java.text.Normalizer.normalize(word, java.text.Normalizer.Form.NFC)
+    val keys = Telex.toRaw(composed)
+    // Only words that Telex can rebuild letter for letter; "hoà" and "hòa" count as the same.
+    fun letters(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).toList().sorted()
+    if (letters(Telex.compose(keys)) != letters(composed)) return
+    ic.deleteSurroundingText(word.length, 0)
+    raw = keys; last = ""
+  }
+
   private fun press(id: String) {
     val ic = currentInputConnection ?: return
     if (autoSpace && (id == "," || id == ".") && ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
@@ -381,8 +424,11 @@ class Ime : InputMethodService() {
       "space" -> { commit(correct = !wasGlide); ic.commitText(" ", 1) }
       "enter" -> { commit(); if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }
       else -> if (letter || joins) {
+        ic.beginBatchEdit()
+        if (letter && raw.isEmpty()) resumeWord()
         raw += LIGATURES[id] ?: if (shift > 0) up(id[0], lang).toString() else id // keeps ß as one letter
         ic.setComposingText(shown(), 1); if (shift == 1) shift = 0
+        ic.endBatchEdit()
       } else { commit()
         val native = !private && (page == "abc" || page == "123" && (id == "?" || id == ";"))
         ic.commitText(LIGATURES[id] ?: if (native) punct(lang, id) else id, 1); prev = "" }
@@ -452,6 +498,7 @@ class Ime : InputMethodService() {
       }
     }
     private var writing = false
+    private val trace = Path()
     private fun inPad(x: Float, y: Float) = page == "abc" && handwriting() && x < keys.firstOrNull { it.id == "del" }?.r?.left ?: 0f &&
       y > (52 + numbers) * d * h && y < (210 + numbers) * d * h
     private var shownPage = "abc"; private var anim = 1f; private var fromPanel = false
@@ -691,8 +738,14 @@ class Ime : InputMethodService() {
       c.restoreToCount(layer)
       if (page == "abc" && handwriting()) {
         p.color = if (dark) Color.WHITE else Color.BLACK; p.strokeWidth = 4 * d; p.strokeCap = Paint.Cap.ROUND
-        for (stroke in this@Ime.ink + listOf(if (writing) path else emptyList()))
-          stroke.zipWithNext { a, b -> c.drawLine(a.first, a.second, b.first, b.second, p) }
+        p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND
+        for (stroke in this@Ime.ink + listOf(if (writing) path else emptyList())) {
+          if (stroke.isEmpty()) continue
+          trace.rewind(); trace.moveTo(stroke[0].first, stroke[0].second)
+          for ((x, y) in stroke) trace.lineTo(x, y)
+          c.drawPath(trace, p)
+        }
+        p.style = Paint.Style.FILL
       }
       if (flash > 0f) postInvalidateOnAnimation()
       down?.takeIf { alts.isEmpty() && !swiping && page == "abc" && it.id.length == 1 && isWordChar(it.id[0]) }?.let {
@@ -809,6 +862,7 @@ class Ime : InputMethodService() {
           down = null; swiping = false; inGrid = false; micArmed = false; path.clear(); path.add(x to y)
           if (writing) { writing = false }
           if (inPad(x, y)) { writing = true; owner = e.getPointerId(i)
+            recognising?.let(main::removeCallbacks); ticket++
           } else if ((page == "emoji" || page == "clips") && y > gridTop && y < gridBottom) {
             scroller.forceFinished(true); inGrid = true; scrolled = false; startY = y; lastY = y
             velocity = VelocityTracker.obtain().apply { addMovement(e) }
@@ -843,7 +897,12 @@ class Ime : InputMethodService() {
           val at = e.findPointerIndex(owner)
           if (micArmed && at >= 0 && kotlin.math.hypot(e.getX(at) - path[0].first, e.getY(at) - path[0].second) > 10 * d) micArmed = false
           val k = down
-          if (writing) { if (at >= 0) path.add(e.getX(at) to e.getY(at)) }
+          if (writing) {
+            if (at >= 0) { // keep every sample the screen reported, not just the latest per frame
+              for (k in 0 until e.historySize) path.add(e.getHistoricalX(at, k) to e.getHistoricalY(at, k))
+              path.add(e.getX(at) to e.getY(at))
+            }
+          }
           else if (alts.isNotEmpty()) {
             if (at >= 0) alt = ((e.getX(at) - altLeft) / altWidth).toInt().coerceIn(0, alts.length - 1)
           } else if (tones.isNotEmpty()) {
