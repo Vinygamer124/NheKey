@@ -610,7 +610,8 @@ class Ime : InputMethodService() {
       val vi = lang == "vi"
       for ((r, label) in listOf(resetButton() to if (vi) "↺  Đặt lại" else "↺  Reset", doneButton() to if (vi) "✓  Xong" else "✓  Done")) {
         p.color = 0xFF454A5E.toInt(); c.drawRoundRect(r, 28 * d, 28 * d, p)
-        text(label, r.centerX(), r.centerY(), 16f, Color.WHITE)
+        p.color = Color.WHITE; p.textSize = 16f * d * fs
+        c.drawText(label, r.centerX(), r.centerY() - (p.ascent() + p.descent()) / 2, p)
       }
     }
 
