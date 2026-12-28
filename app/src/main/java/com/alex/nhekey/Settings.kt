@@ -78,29 +78,18 @@ class Settings : AppCompatActivity() {
     }
   }
 
-  /** Shows the real keyboard (NheKey must be the chosen one) with a handle that resizes it live. */
+  /** Shows the real keyboard (NheKey must be the chosen one) in resize mode. */
   private fun showResize() {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
     val field = android.widget.EditText(this).apply { hint = "Gõ thử ở đây" }
-    fun label() = "⇕  Kéo lên hoặc xuống  ·  ${prefs.getInt("height", 80)}%"
-    val handle = TextView(this).apply { text = label(); gravity = android.view.Gravity.CENTER; textSize = 16f }
-    var startY = 0f; var start = 80
-    handle.setOnTouchListener { v, e ->
-      if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-        startY = e.rawY; start = prefs.getInt("height", 80); v.parent.requestDisallowInterceptTouchEvent(true)
-      } else if (e.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
-        // The keyboard is about 310 dp tall at 100 %, so the top edge follows the finger.
-        val value = (start + (startY - e.rawY) / resources.displayMetrics.density / 3.1f).toInt().coerceIn(65, 110)
-        if (value != prefs.getInt("height", 80)) { prefs.edit().putInt("height", value).apply(); handle.text = label() }
-      }
-      true
-    }
-    box.addView(handle, LinearLayout.LayoutParams(-1, dp(56))); box.addView(field)
+    box.addView(field)
     val dialog = MaterialAlertDialogBuilder(this).setView(box).setPositiveButton("Xong", null)
-      .setOnDismissListener { recreate() }.create()
+      .setOnDismissListener { prefs.edit().putBoolean("resizing", false).apply(); recreate() }.create()
     dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
       android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     dialog.show(); field.requestFocus()
+    // Wait for the keyboard to open, then switch it to resize mode.
+    field.postDelayed({ if (dialog.isShowing) prefs.edit().putBoolean("resizing", true).apply() }, 400)
   }
 
   private fun setShortcut(short: String, long: String) {
@@ -198,6 +187,7 @@ class Settings : AppCompatActivity() {
       choice(R.string.theme, "theme", listOf(R.string.theme_system, R.string.theme_light, R.string.theme_dark, R.string.theme_black).map(::getString))
       choice(R.string.accent, "accent", listOf(R.string.blue, R.string.green, R.string.purple, R.string.orange, R.string.pink).map(::getString))
       toggle(R.string.borders, "borders")
+      toggle(R.string.glass, "glass", false)
       button(getString(R.string.pick_image)) { pickImage.launch("image/*") }
       button(getString(R.string.remove_image), true) { this@Settings.background.delete() }
     }
@@ -207,10 +197,10 @@ class Settings : AppCompatActivity() {
       text(getString(R.string.pad_hint), M.style.TextAppearance_Material3_BodySmall, .7f)
     }
     col.card(getString(R.string.size)) {
-      slider(getString(R.string.height), "height", 80, 65, 110, "%")
+      slider(getString(R.string.height), "height", 80, 60, 130, "%")
       button("Kéo để chỉnh trên bàn phím thật", true) { showResize() }
       slider(getString(R.string.font), "font", 100, 80, 130, "%")
-      slider(getString(R.string.lift), "lift", 0, 0, 48, " dp")
+      slider(getString(R.string.lift), "lift", 0, 0, 120, " dp")
     }
     col.card("Từ viết tắt") {
       text("Gõ từ viết tắt rồi nhấn cách. Chạm một mục để xóa.", M.style.TextAppearance_Material3_BodyMedium, .7f)

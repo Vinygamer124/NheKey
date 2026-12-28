@@ -53,4 +53,5 @@
   <string name="split">Split keyboard</string>
   <string name="pad_hint">Hold ?123 to open the number pad.</string>
   <string name="expand">Tự thay từ viết tắt (ko → không)</string>
+  <string name="glass">Liquid glass</string>
 </resources>

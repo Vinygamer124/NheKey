@@ -1,4 +1,6 @@
 package com.alex.nhekey
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.*
@@ -170,11 +172,14 @@ class Ime : InputMethodService() {
   }
   // Kept in a field: SharedPreferences only holds listeners weakly.
   private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-    if (key == "float") setInputView(onCreateInputView())
-    else if ((key == "height" || key == "lift") && ::board.isInitialized) { board.requestLayout(); board.invalidate() }
+    if (key == "float" || key == "glass") setInputView(onCreateInputView())
+    else if ((key == "height" || key == "lift" || key == "resizing") && ::board.isInitialized) { board.requestLayout(); board.invalidate() }
   }
-  override fun onDestroy() { prefs.unregisterOnSharedPreferenceChangeListener(sizeListener); clipboard.removePrimaryClipChangedListener(clipListener); worker.shutdown(); super.onDestroy() }
+  override fun onDestroy() { glassOwner?.destroy(); prefs.unregisterOnSharedPreferenceChangeListener(sizeListener); clipboard.removePrimaryClipChangedListener(clipListener); worker.shutdown(); super.onDestroy() }
   private var panel: View? = null
+  private val glassKeys = GlassKeys()
+  private var glassOwner: GlassOwner? = null
+  private val glass get() = prefs.getBoolean("glass", false)
   private var fills: View? = null
   private var fillRow: android.widget.LinearLayout? = null
   private fun hideFills() { fills?.visibility = View.GONE; fillRow?.removeAllViews() }
@@ -211,6 +216,16 @@ class Ime : InputMethodService() {
     val strip = android.widget.HorizontalScrollView(this).apply { addView(row); visibility = View.GONE; isHorizontalScrollBarEnabled = false }
     fills = strip; fillRow = row
     val keys = android.widget.FrameLayout(this).apply {
+      if (glass) {
+        val owner = glassOwner ?: GlassOwner().also { glassOwner = it }
+        window.window!!.decorView.setViewTreeLifecycleOwner(owner)
+        window.window!!.decorView.setViewTreeSavedStateRegistryOwner(owner)
+        val behind = glassKeys.view(this@Ime)
+        addView(behind, android.widget.FrameLayout.LayoutParams(-1, 0))
+        letters.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+          if (behind.layoutParams.height != v.height) v.post { behind.layoutParams.height = v.height; behind.requestLayout() }
+        }
+      }
       addView(letters)
       addView(strip, android.widget.FrameLayout.LayoutParams(-1, (48 * screenDp).toInt()).apply {
         leftMargin = (48 * screenDp).toInt(); rightMargin = leftMargin })
@@ -251,7 +266,9 @@ class Ime : InputMethodService() {
       box.post { place(prefs.getFloat("fx", screen.widthPixels * .08f), prefs.getFloat("fy", -80 * screen.density)) }
     }
   }
-  override fun onEvaluateFullscreenMode() = !floating && super.onEvaluateFullscreenMode()
+  // Never take over the whole screen with the extract editor, even in landscape.
+  override fun onEvaluateFullscreenMode() = false
+  override fun onWindowHidden() { super.onWindowHidden(); prefs.edit().putBoolean("resizing", false).apply() }
   /** While floating, the app keeps its full size and only the panel takes touches. */
   override fun onComputeInsets(out: android.inputmethodservice.InputMethodService.Insets) {
     super.onComputeInsets(out)
@@ -513,6 +530,7 @@ class Ime : InputMethodService() {
         ic.performContextMenuAction(when (id) { "s:all" -> android.R.id.selectAll; "s:copy" -> android.R.id.copy
           "s:cut" -> android.R.id.cut; else -> android.R.id.paste }) }
       "clipclear" -> save(history.filter { it in pins })
+      "m:resize" -> { commit(); page = "abc"; prefs.edit().putBoolean("resizing", true).apply() }
       "\uE000" -> { commit(); page = "emoji" }
       "\uE001" -> press("m:settings")
       "\uE003" -> { commit(); val on = !floating; board.post { prefs.edit().putBoolean("float", on).apply() } }
@@ -571,7 +589,54 @@ class Ime : InputMethodService() {
     }
     init { loadBackground() }
     private val longPad = Runnable { down = null; press("pad"); invalidate() }
-    private val h get() = prefs.getInt("height", 80) / 100f
+    private val h get() = minOf(prefs.getInt("height", 80), maxHeight) / 100f
+    /** In landscape the keys may use at most 55% of the screen. */
+    private val maxHeight: Int get() {
+      val m = resources.displayMetrics
+      return if (m.widthPixels <= m.heightPixels) 130 else (55 * m.heightPixels / m.density / (266 + numbers)).toInt().coerceIn(40, 130)
+    }
+    private val resizing get() = prefs.getBoolean("resizing", false)
+    private var grip = 0; private var gripY = 0f; private var gripFrom = 0 // 1 = top handle, 2 = bottom handle
+    private val resizeBottom get() = height - inset - lift
+    private fun resetButton() = RectF(width * .09f, resizeBottom / 2 - 28 * d, width * .43f, resizeBottom / 2 + 28 * d)
+    private fun doneButton() = RectF(width * .57f, resizeBottom / 2 - 28 * d, width * .91f, resizeBottom / 2 + 28 * d)
+
+    private fun drawResize(c: Canvas, accent: Int) {
+      val bottom = resizeBottom
+      p.color = 0x99202124.toInt(); c.drawRect(0f, 0f, width.toFloat(), bottom, p)
+      p.color = accent; p.style = Paint.Style.STROKE; p.strokeWidth = 3 * d
+      c.drawRoundRect(2 * d, 2 * d, width - 2 * d, bottom - 2 * d, 28 * d, 28 * d, p); p.style = Paint.Style.FILL
+      for (y in listOf(14 * d, bottom - 14 * d)) c.drawRoundRect(width / 2f - 24 * d, y - 3 * d, width / 2f + 24 * d, y + 3 * d, 3 * d, 3 * d, p)
+      val vi = lang == "vi"
+      for ((r, label) in listOf(resetButton() to if (vi) "↺  Đặt lại" else "↺  Reset", doneButton() to if (vi) "✓  Xong" else "✓  Done")) {
+        p.color = 0xFF454A5E.toInt(); c.drawRoundRect(r, 28 * d, 28 * d, p)
+        text(label, r.centerX(), r.centerY(), 16f, Color.WHITE)
+      }
+    }
+
+    /** The top handle sets the key height; the bottom one raises the keyboard. */
+    private fun resizeTouch(e: MotionEvent) {
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          grip = if (e.y < 48 * d) 1 else if (e.y > resizeBottom - 48 * d) 2 else 0
+          // rawY, because the view itself grows and shrinks while dragging.
+          gripY = e.rawY; gripFrom = if (grip == 1) minOf(prefs.getInt("height", 80), maxHeight) else prefs.getInt("lift", 0)
+        }
+        MotionEvent.ACTION_MOVE -> if (grip != 0) {
+          val up = (gripY - e.rawY) / d
+          val key = if (grip == 1) "height" else "lift"
+          val value = if (grip == 1) (gripFrom + up * 100 / (266 + numbers)).toInt().coerceIn(minOf(60, maxHeight), maxHeight)
+            else (gripFrom + up).toInt().coerceIn(0, 120)
+          if (value != prefs.getInt(key, if (grip == 1) 80 else 0)) prefs.edit().putInt(key, value).apply()
+        }
+        MotionEvent.ACTION_UP -> {
+          if (grip == 0 && resetButton().contains(e.x, e.y)) prefs.edit().remove("height").remove("lift").apply()
+          else if (grip == 0 && doneButton().contains(e.x, e.y)) prefs.edit().putBoolean("resizing", false).apply()
+          grip = 0
+        }
+        MotionEvent.ACTION_CANCEL -> grip = 0
+      }
+    }
     private val fs get() = prefs.getInt("font", 100) / 100f
     private val lift get() = prefs.getInt("lift", 0) * d
     // Four-row layouts use the number row's space, so it is always there for them.
@@ -730,7 +795,8 @@ class Ime : InputMethodService() {
         "emoji" -> {
           add("abc", 6f, 218f + n, 52f); add("del", w - 58, 218f + n, 52f)
           Emoji.tabs.forEachIndexed { i, t -> add("tab$i:$t", 62 + i * (w - 124) / 10, 222f + n, (w - 124) / 10, 34f) } }
-        "menu" -> listOf("m:select", "m:clips", "m:settings").forEachIndexed { i, id -> add(id, 8f, 58f + i * (64 + n / 4f), w - 16, 56f) }
+        "menu" -> listOf("m:select", "m:clips", "m:resize", "m:settings").forEachIndexed { i, id ->
+          add(id, 8f + i % 2 * (w - 8) / 2, 58f + i / 2 * (64 + n / 4f), (w - 24) / 2, 56f) }
         "select" -> {
           val c = (w - 20) / 4; val step = 52 + n / 4f
           fun cell(id: String, col: Int, row: Int, tall: Int = 1) =
@@ -801,8 +867,12 @@ class Ime : InputMethodService() {
       val accent = Look.accent(prefs); val borders = prefs.getBoolean("borders", true)
       val ink = if (dark) Color.WHITE else Color.BLACK
       p.color = Look.board(context, prefs)
-      c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
-      if (picture != null) { // centre-crop, clipped to the rounded top
+      if (glass) {
+        glassKeys.picture = picture; glassKeys.dark = dark
+        val rects = keys.filter { !it.id.startsWith("tab") }.map { RectF(it.r) }
+        if (rects != glassKeys.keys) post { glassKeys.keys = rects }
+      } else c.drawRoundRect(0f, 0f, width.toFloat(), height + 40 * d, 26 * d, 26 * d, p)
+      if (picture != null && !glass) { // centre-crop, clipped to the rounded top
         val scale = maxOf(width.toFloat() / picture.width, height.toFloat() / picture.height)
         val bw = picture.width * scale; val bh = picture.height * scale
         c.save()
@@ -889,7 +959,7 @@ class Ime : InputMethodService() {
         val pressed = k == down || (k.id == "s:mode" && selecting)
         p.color = if (pressed) Color.GRAY else if (k.id == "enter") accent else face
         val shrink = if (page in PANELS && k == down) 2 * d else 0f
-        if (borders || pressed || page in PANELS || k.id == "enter" || k.id == "space") c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
+        if (!glass && (borders || page in PANELS || k.id == "space") || pressed || k.id == "enter") c.drawRoundRect(r.left + shrink, r.top + shrink, r.right - shrink, r.bottom - shrink, 9 * d, 9 * d, p)
         if (flash > 0f && k.id == flashId) { p.color = (accent and 0x00FFFFFF) or ((flash * 110).toInt() shl 24); c.drawRoundRect(r, 9 * d, 9 * d, p) }
         /** Icon on the left, label in the middle. */
         fun wide(label: String) { icon(c, k.id, r.left + 30 * d, y, ink); text(label, x, y, 15f) }
@@ -897,6 +967,7 @@ class Ime : InputMethodService() {
           "m:select" -> wide(strings.select)
           "m:clips" -> wide(strings.clips)
           "m:settings" -> wide(strings.settings)
+          "m:resize" -> wide(if (lang == "vi") "Kích thước" else "Resize")
           "clipclear" -> wide(strings.clear)
           "s:mode" -> text(strings.mode, x, y, 14f)
           "s:all" -> text(strings.all, x, y, 14f)
@@ -954,6 +1025,7 @@ class Ime : InputMethodService() {
       }
       if (swiping) { p.color = (accent and 0x00FFFFFF) or (0x99 shl 24); p.strokeWidth = 5 * d; p.strokeCap = Paint.Cap.ROUND
         path.zipWithNext { a, b -> c.drawLine(a.first, a.second, b.first, b.second, p) } }
+      if (resizing) drawResize(c, accent)
     }
 
     /** Line icons drawn on a 24x24 grid. */
@@ -981,6 +1053,7 @@ class Ime : InputMethodService() {
           q.addCircle(12f, 12f, 3f, Path.Direction.CW); q.addCircle(12f, 12f, 7f, Path.Direction.CW)
           for (n in 0 until 8) { val a = n * Math.PI / 4; val cx = kotlin.math.cos(a).toFloat(); val cy = kotlin.math.sin(a).toFloat()
             line(12f + 7f * cx, 12f + 7f * cy, 12f + 10f * cx, 12f + 10f * cy) } }
+        "m:resize" -> { line(12f, 3f, 12f, 21f); line(8f, 7f, 12f, 3f, 16f, 7f); line(8f, 17f, 12f, 21f, 16f, 17f) }
         "clipclear" -> { line(4f, 7f, 20f, 7f); line(9f, 7f, 9f, 4f, 15f, 4f, 15f, 7f); line(6f, 7f, 7f, 21f, 17f, 21f, 18f, 7f) }
         "shift" -> {
           line(12f, 3f, 21f, 12f, 16.5f, 12f, 16.5f, 18f, 7.5f, 18f, 7.5f, 12f, 3f, 12f); q.close()
@@ -1036,6 +1109,11 @@ class Ime : InputMethodService() {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+      if (resizing) {
+        for (r in listOf(longComma, longPad, longLetter, longEmoji, longClip, repeat)) removeCallbacks(r)
+        down = null; alts = ""; tones = emptyList(); swiping = false; inGrid = false; writing = false; micArmed = false
+        resizeTouch(e); invalidate(); return true
+      }
       val i = e.actionIndex; val x = e.getX(i); val y = e.getY(i)
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
