@@ -148,6 +148,7 @@ class Settings : AppCompatActivity() {
       .setPositiveButton(R.string.ok) { _, _ ->
         val picked = codes.filterIndexed { i, _ -> checked[i] }.toSet()
         if (picked.isNotEmpty()) prefs.edit().putStringSet("langs", picked).apply()
+        Dicts.fetch(this, enabledLangs(this))
         showLanguages(list, vietnamese) }
       .show()
   }
@@ -155,6 +156,7 @@ class Settings : AppCompatActivity() {
   override fun onCreate(s: Bundle?) {
     DynamicColors.applyToActivityIfAvailable(this)
     super.onCreate(s)
+    Dicts.fetch(this, enabledLangs(this)) // first launch: the phone's languages
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(24), dp(16), dp(24)) }
     col.text("NheKey", M.style.TextAppearance_Material3_DisplaySmall)
     col.card(getString(R.string.setup)) {

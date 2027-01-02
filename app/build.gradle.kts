@@ -1,7 +1,8 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
 android {
   namespace = "com.alex.nhekey"; compileSdk = 35
-  defaultConfig { applicationId = "com.alex.nhekey"; minSdk = 28; targetSdk = 35; versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1; versionName = "1.0" }
+  defaultConfig { applicationId = "com.alex.nhekey"; minSdk = 28; targetSdk = 35; versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1; versionName = "1.0"
+    resValue("string", "dict_url", "https://github.com/${System.getenv("GITHUB_REPOSITORY") ?: "Vinygamer124/NheKey"}/releases/download/dict/") }
   buildFeatures { compose = true }
   androidResources { noCompress += listOf("xz", "bin") }
   signingConfigs { create("fixed") {

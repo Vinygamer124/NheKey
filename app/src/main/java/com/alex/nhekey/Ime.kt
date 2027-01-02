@@ -163,6 +163,12 @@ class Ime : InputMethodService() {
     val on = enabledLangs(this)
     return prefs.getString("lang", null)?.takeIf { it in on } ?: if ("vi" in on) "vi" else on.first()
   }
+  private fun fetchDicts() {
+    fun reload(l: String) { worker.execute { if (dict.refresh(l) && l == lang) dict.prefixes(l) } }
+    val on = enabledLangs(this)
+    on.forEach(::reload) // downloaded by Settings meanwhile
+    Dicts.fetch(this, on, ::reload)
+  }
   override fun onCreate() {
     super.onCreate(); history = prefs.getString("clips", "")!!.split('\u0001').filter { it.isNotEmpty() }; dict = Dict(this); Emoji.load(assets); lang = currentLang()
     val first = lang
@@ -286,6 +292,7 @@ class Ime : InputMethodService() {
     Telex.wToU = prefs.getBoolean("wu", true)
     val now = currentLang() // the enabled set may have changed in Settings
     if (now != lang) { lang = now; worker.execute { dict.prefixes(now) } }
+    fetchDicts()
     val cls = e.inputType and InputType.TYPE_MASK_CLASS
     val v = e.inputType and InputType.TYPE_MASK_VARIATION
     val secret = (cls == InputType.TYPE_CLASS_TEXT && v in listOf(128, 144, 224)) ||

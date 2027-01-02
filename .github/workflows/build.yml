@@ -18,18 +18,38 @@ jobs:
         run: |
           test -n "$KEY" || { echo "Missing secret KEYSTORE_BASE64"; exit 1; }
           echo "$KEY" | base64 -d > nhekey.p12
-      - name: Compress dictionaries (xz -9)
+      - name: Pack dictionaries (English into the APK, the rest into the "dict" release)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          # -9, with a 4 MiB dictionary (larger than any file) so phones do not need 64 MiB to unpack
+          # some dictionaries are stored gzipped; -f passes plain files through unchanged
+          pack() { gzip -cdf "$1" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "$2"; }
+          mkdir -p out
+          moved=()
           for f in dict/*.bin; do
-            out=app/src/main/assets/$(basename "$f" .bin).xz
-            # -9, with a 4 MiB dictionary (larger than any file) so phones do not need 64 MiB to unpack
-            # some dictionaries are stored gzipped; -f passes plain files through unchanged
-            gzip -cdf "$f" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "$out"
+            n=$(basename "$f" .bin)
+            if [ "$n" = en ]; then pack "$f" app/src/main/assets/en.xz
+            else pack "$f" "out/$n.xz"; moved+=("$f"); fi
           done
           for f in dict/roman/*.roman.tsv.gz; do
-            gzip -cd "$f" | xz -c -T1 --lzma2=preset=9,dict=4MiB > "app/src/main/assets/$(basename "$f" .roman.tsv.gz)_roman.xz"
+            pack "$f" "out/$(basename "$f" .roman.tsv.gz)_roman.xz"; moved+=("$f")
           done
-          du -ch app/src/main/assets/*.xz | tail -1
+          [ ${#moved[@]} -gt 0 ] || { echo "No new dictionaries to publish"; exit 0; }
+          gh release view dict >/dev/null 2>&1 || gh release create dict --latest=false \
+            --title "Dictionaries" --notes "Downloaded by the app. CC BY-SA 4.0 and other licences, see README."
+          gh release upload dict out/*.xz --clobber
+          # only after a successful upload: drop the sources from the branch
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git rm -q -- "${moved[@]}"
+            git commit -qm "Move dictionaries to the dict release"
+            git pull -q --rebase origin main
+            git push -q origin HEAD:main
+          fi
       - name: Cache CJK source data
         uses: actions/cache@v4
         with:

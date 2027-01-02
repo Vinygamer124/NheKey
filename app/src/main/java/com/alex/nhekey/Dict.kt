@@ -14,11 +14,19 @@ class Dict(private val ctx: Context) {
   @Volatile var before = ""
   private val contexts = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
   private val cache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Word>>()
+  private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+  /** Drops the empty tables of a language whose download has arrived since they were built. */
+  fun refresh(l: String): Boolean {
+    var changed = false
+    if (Dicts.has(ctx, "$l.xz") && missing.remove("$l.xz")) { starts.remove(l); cache.remove(l); changed = true }
+    if (Dicts.has(ctx, "${l}_roman.xz") && missing.remove("${l}_roman.xz")) { romans.remove(l); changed = true }
+    return changed
+  }
   fun words(lang: String) = cache.computeIfAbsent(lang) {
     HashMap<String, Word>(40000).also { m ->
-      // A language without a bundled dictionary still types; it only learns from the user.
-      if ("$lang.xz" in ctx.assets.list("").orEmpty())
-      XZInputStream(ctx.assets.open("$lang.xz")).bufferedReader().forEachLine {
+      // A language whose dictionary is not here (yet) still types; it only learns from the user.
+      if (!Dicts.has(ctx, "$lang.xz")) missing.add("$lang.xz") else
+      XZInputStream(Dicts.open(ctx, "$lang.xz")).bufferedReader().forEachLine {
         val p = it.split('\t')
         if (' ' in p[0]) { contexts["$lang:${p[0]}"] = p[2].split(' '); return@forEachLine }
         val bare = if (p[0].all { c -> c.code < 128 }) p[0] else Telex.bare(p[0]) // plain words need no normalising
@@ -31,8 +39,8 @@ class Dict(private val ctx: Context) {
   fun roman(l: String, typed: String, load: Boolean = false): List<String> {
     val table = romans[l] ?: if (!load) return emptyList() else romans.computeIfAbsent(l) {
       HashMap<String, String>(100000).also { m ->
-        if ("${l}_roman.xz" in ctx.assets.list("").orEmpty())
-          XZInputStream(ctx.assets.open("${l}_roman.xz")).bufferedReader().forEachLine {
+        if (!Dicts.has(ctx, "${l}_roman.xz")) missing.add("${l}_roman.xz") else
+          XZInputStream(Dicts.open(ctx, "${l}_roman.xz")).bufferedReader().forEachLine {
             m[it.substringBefore('\t')] = it.substringAfter('\t') }
       }
     }

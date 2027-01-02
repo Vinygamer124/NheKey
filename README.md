@@ -8,7 +8,7 @@ A lightweight Android keyboard written in Kotlin, with an iOS-inspired look.
 - Next-word and prefix suggestions, clipboard paste bar
 - Optional swipe typing
 - Silent on-device learning: plausible new words are suggested after three uses; nothing is shown or asked
-- No internet permission; nothing is learned in password or incognito fields
+- The internet permission is used only to download dictionaries (English is built in); nothing typed is sent, and nothing is learned in password or incognito fields
 - Material 3 settings screen
 
 ## Build and release
@@ -23,7 +23,8 @@ Install the APK, open NheKey, enable the keyboard, then select it.
 Derived from [Vietnamese Wikipedia](https://vi.wikipedia.org) and [English Wikipedia](https://en.wikipedia.org)
 (dump 2026-12-01), licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 The packed files in `dict` are shared under the same license.
-They are stored as plain text; the workflow packs them with xz into `app/src/main/assets`.
+Only `en.bin` stays in the repository. To add or update another language, push its file into `dict/`:
+the workflow uploads it to the `dict` release and then removes it from the branch (run `git pull` afterwards).
 For a local build, run that workflow step first. Regenerate them with `python tools/pack.py input.json output.bin`.
 
 ## Chinese and Japanese data
